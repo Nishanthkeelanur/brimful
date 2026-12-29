@@ -154,18 +154,54 @@ def test_the_secret_never_appears_in_an_error(monkeypatch):
 
 # -- authorised requests ------------------------------------------------
 
+class FakeSession:
+    """Stands in for the client's pooled httpx.Client."""
+
+    def __init__(self, responder):
+        self.responder = responder
+        self.calls = []
+
+    def get(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        return self.responder(url, **kwargs)
+
+    def close(self):
+        pass
+
+
 def test_get_sends_the_bearer_token(monkeypatch):
-    seen = {}
-
-    def _get(url, **kwargs):
-        seen["headers"] = kwargs.get("headers")
-        return httpx.Response(200, json={"ok": True}, request=httpx.Request("GET", url))
-
     monkeypatch.setattr(httpx, "post", token_response(OK_TOKEN))
-    monkeypatch.setattr(httpx, "get", _get)
 
-    assert FuelFinderClient(SETTINGS).get("/prices") == {"ok": True}
-    assert seen["headers"]["Authorization"] == "Bearer tok-abc"
+    client = FuelFinderClient(SETTINGS)
+    session = FakeSession(
+        lambda url, **kw: httpx.Response(200, json={"ok": True}, request=httpx.Request("GET", url))
+    )
+    client._session = session
+
+    assert client.get("/prices") == {"ok": True}
+    assert session.calls[0][1]["headers"]["Authorization"] == "Bearer tok-abc"
+
+
+def test_get_builds_the_url_from_the_api_base(monkeypatch):
+    monkeypatch.setattr(httpx, "post", token_response(OK_TOKEN))
+
+    client = FuelFinderClient(SETTINGS)
+    session = FakeSession(
+        lambda url, **kw: httpx.Response(200, json=[], request=httpx.Request("GET", url))
+    )
+    client._session = session
+
+    client.get("/pfs", params={"batch-number": 2})
+    url, kwargs = session.calls[0]
+    assert url == "https://example.test/v1/pfs"
+    assert kwargs["params"] == {"batch-number": 2}
+
+
+def test_the_session_is_reused_across_requests(monkeypatch):
+    """One pooled client, not a fresh TLS handshake per batch."""
+    monkeypatch.setattr(httpx, "post", token_response(OK_TOKEN))
+    client = FuelFinderClient(SETTINGS)
+    assert client.session is client.session
 
 
 def test_a_401_triggers_one_refresh_and_retry(monkeypatch):
@@ -186,21 +222,23 @@ def test_a_401_triggers_one_refresh_and_retry(monkeypatch):
         return httpx.Response(status, json={"ok": True}, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx, "post", _post)
-    monkeypatch.setattr(httpx, "get", _get)
+    client = FuelFinderClient(SETTINGS)
+    client._session = FakeSession(_get)
 
-    assert FuelFinderClient(SETTINGS).get("/prices") == {"ok": True}
+    assert client.get("/prices") == {"ok": True}
     assert gets == ["Bearer tok-old", "Bearer tok-new"]
 
 
 def test_a_second_401_gives_up(monkeypatch):
     monkeypatch.setattr(httpx, "post", token_response(OK_TOKEN))
-    monkeypatch.setattr(
-        httpx, "get",
-        lambda url, **kw: httpx.Response(401, json={}, request=httpx.Request("GET", url)),
+    client = FuelFinderClient(SETTINGS)
+    client._session = FakeSession(
+        lambda url, **kw: httpx.Response(401, json={}, request=httpx.Request("GET", url))
     )
 
-    with pytest.raises(FuelFinderError, match="401"):
-        FuelFinderClient(SETTINGS).get("/prices")
+    with pytest.raises(FuelFinderError, match="401") as exc:
+        client.get("/prices")
+    assert exc.value.status == 401
 
 
 def test_missing_api_base_is_reported():

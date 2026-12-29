@@ -63,6 +63,27 @@ class FuelFinderClient:
         self.settings = settings or load_settings()
         self._token: str | None = None
         self._expires_at: float = 0.0
+        self._session: httpx.Client | None = None
+
+    @property
+    def session(self) -> httpx.Client:
+        """A pooled client, so the ~34 batch requests share one connection.
+
+        Without this each request pays for its own TLS handshake, which
+        tripled a full fetch from roughly 20 seconds to over a minute.
+        """
+        if self._session is None:
+            self._session = httpx.Client(
+                timeout=TIMEOUT_SECONDS,
+                headers={"User-Agent": "brimful/0.1 (portfolio project)"},
+                limits=httpx.Limits(max_keepalive_connections=4, max_connections=8),
+            )
+        return self._session
+
+    def close(self) -> None:
+        if self._session is not None:
+            self._session.close()
+            self._session = None
 
     # -- tokens ---------------------------------------------------------
 
@@ -159,11 +180,10 @@ class FuelFinderClient:
 
         for attempt in (1, 2):
             token = self.get_token(force_refresh=(attempt == 2))
-            response = httpx.get(
+            response = self.session.get(
                 url,
                 params=params,
                 headers={"Authorization": f"Bearer {token}"},
-                timeout=TIMEOUT_SECONDS,
             )
 
             if response.status_code == 401 and attempt == 1:

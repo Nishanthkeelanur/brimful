@@ -143,6 +143,14 @@ A short staleness threshold therefore paints every result red and teaches
 people to ignore the flag. Brimful marks a price doubtful only after
 **14 days**.
 
+## Performance
+
+A full fetch is ~34 requests (17 batches from each endpoint). With a pooled
+`httpx.Client` that takes **about 3.5 seconds**. Calling `httpx.get` directly
+instead, so every request pays for its own TLS handshake, took 21 seconds
+standalone and over a minute under the server - a 6x to 18x difference for
+one pooled client.
+
 ## Still to confirm
 
 - Exact token endpoint URL (the portal showed only `POST:` with no host).

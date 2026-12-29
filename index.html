@@ -33,6 +33,14 @@
     #status { padding: 0 1rem 0.5rem; font-size: 0.9rem; color: var(--muted); min-height: 1.3em; }
     #status.error { color: var(--bad); }
 
+    /* Shown only when the server has no live prices yet. */
+    #sample-notice {
+      display: none; margin: 0 1rem 0.75rem; padding: 0.6rem 0.8rem;
+      background: #fff4e5; border-left: 4px solid #b06000; border-radius: 4px;
+      font-size: 0.88rem; color: #5c3200;
+    }
+    #sample-notice.visible { display: block; }
+
     .layout { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0 1rem 1rem; }
     #map { flex: 1 1 22rem; height: 60vh; min-height: 20rem; border-radius: 8px; }
     #results { flex: 1 1 18rem; max-height: 60vh; overflow-y: auto; }
@@ -90,6 +98,12 @@
 
   <p id="status" role="status"></p>
 
+  <div id="sample-notice" role="status">
+    <strong>Showing sample data, not real prices.</strong>
+    The server is still loading live fuel prices &mdash; a few seconds after
+    it wakes up. <a href="#" id="retry">Try again</a>.
+  </div>
+
   <div class="layout">
     <div id="map"></div>
     <div id="results"></div>
@@ -110,6 +124,7 @@
     const STALE_AFTER_MINUTES = 14 * 24 * 60;
 
     const statusEl = document.getElementById("status");
+    const sampleNoticeEl = document.getElementById("sample-notice");
     const resultsEl = document.getElementById("results");
     const postcodeEl = document.getElementById("postcode");
     const searchBtn = document.getElementById("search");
@@ -251,7 +266,16 @@
         }
 
         const body = await response.json();
+
+        // Never present the built-in sample as if it were live prices.
+        sampleNoticeEl.classList.toggle("visible", body.live_data === false);
+
         renderStations(body.stations, body.drive_times_available);
+
+        if (body.live_data === false) {
+          setStatus("Waiting for live prices...");
+          return;
+        }
 
         if (body.count === 0) {
           setStatus(`No ${fuel} stations within ${milesLabel}.`);
@@ -342,6 +366,11 @@
       );
     }
 
+    document.getElementById("retry").addEventListener("click", (e) => {
+      e.preventDefault();
+      loadStations();
+    });
+
     searchBtn.addEventListener("click", searchPostcode);
     locateBtn.addEventListener("click", locateMe);
     postcodeEl.addEventListener("keydown", (e) => { if (e.key === "Enter") searchPostcode(); });
@@ -352,6 +381,23 @@
     // Show something useful on first load rather than an empty map.
     showHere(centre.lat, centre.lng, "Leicester");
     loadStations();
+
+    // On a free host the server sleeps and reloads prices when it wakes,
+    // which takes a few seconds. Poll quietly until they arrive, so the user
+    // doesn't have to guess when to retry.
+    const warmUp = setInterval(async () => {
+      try {
+        const { loaded } = await (await fetch("/api/status")).json();
+        if (loaded) {
+          clearInterval(warmUp);
+          loadStations();
+        }
+      } catch (err) {
+        /* keep trying */
+      }
+    }, 2000);
+    // Give up after five minutes rather than polling a dead server forever.
+    setTimeout(() => clearInterval(warmUp), 5 * 60 * 1000);
   </script>
 </body>
 </html>

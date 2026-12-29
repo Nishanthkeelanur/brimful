@@ -9,8 +9,8 @@ Built with FastAPI and Leaflet against the UK Government's
 open fuel price data.
 
 > **Status: in progress.** Steps 1–6 of 7 are complete. The site runs on
-> **live Fuel Finder data — 8,141 UK forecourts**, refreshed every 15 minutes.
-> Only deployment is left.
+> **live Fuel Finder data — 8,141 UK forecourts**, refreshed every 15 minutes
+> in about 3.5 seconds. Only deployment is left.
 
 ## What it does
 
@@ -57,7 +57,7 @@ from a `file://` page — by design, with a message explaining why.
 uv run pytest
 ```
 
-84 tests, and none of them touch the network: OSRM is faked, and the API tests
+86 tests, and none of them touch the network: OSRM is faked, and the API tests
 pass `drive=false`. A suite that needs the internet is a suite that fails on a
 train.
 
@@ -145,6 +145,30 @@ that sell fuel and submit prices. Start with test credentials.
 `.env`, `.env.*` and `*.env` are all gitignored. If you are on Windows, check
 the file is named exactly `.env` and not `.env.txt` — Notepad adds the
 extension silently, and a rule matching only `.env` will not catch it.
+
+## Deploying to Render
+
+[`render.yaml`](render.yaml) is a blueprint: in Render choose **New →
+Blueprint**, point it at this repo, and it will read the build and start
+commands. Then set four values in the dashboard — never in the repo:
+
+```
+FUEL_FINDER_CLIENT_ID
+FUEL_FINDER_CLIENT_SECRET
+FUEL_FINDER_TOKEN_URL
+FUEL_FINDER_API_BASE
+```
+
+Notes on the free tier:
+
+- **It sleeps after 15 idle minutes** and takes a moment to wake. On waking,
+  the station cache reloads in about 3.5 seconds. While it does, the page
+  shows a clear banner saying it is on sample data, and polls until real
+  prices arrive — it never passes the sample off as real.
+- **One worker, deliberately.** Each worker keeps its own cache and its own
+  refresh thread, so two would double the upstream traffic and hold two
+  copies of 8,000 stations in 512 MB.
+- Render serves over HTTPS, so **Locate me** works in production.
 
 ## Credits
 

@@ -1,0 +1,29 @@
+# Render blueprint. In Render: New > Blueprint, point it at this repo, then
+# set the four secret values in the dashboard - never in this file.
+services:
+  - type: web
+    name: brimful
+    runtime: python
+    plan: free
+    region: frankfurt          # closest Render region to the UK
+    buildCommand: pip install -r requirements.txt
+    # One worker on purpose. Each worker keeps its own station cache and its
+    # own refresh thread, so two workers would double the API traffic and
+    # hold two copies of 8,000 stations in 512 MB.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/status
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.1"
+      - key: BRIMFUL_REFRESH_MINUTES
+        value: "15"
+      # sync: false means "ask me in the dashboard" - these are never
+      # committed and never appear in this file.
+      - key: FUEL_FINDER_CLIENT_ID
+        sync: false
+      - key: FUEL_FINDER_CLIENT_SECRET
+        sync: false
+      - key: FUEL_FINDER_TOKEN_URL
+        sync: false
+      - key: FUEL_FINDER_API_BASE
+        sync: false
