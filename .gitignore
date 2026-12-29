@@ -22,3 +22,6 @@ desktop.ini
 
 # Server logs
 *.log
+
+# The original project brief: kept locally, not published.
+BRIEF.md
