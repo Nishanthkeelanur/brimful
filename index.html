@@ -159,12 +159,24 @@
       }).addTo(map).bindPopup(label);
     }
 
+    function describeDistance(station) {
+      // Drive time beats crow-flies whenever OSRM gave us one: a station half
+      // a mile away across a railway can be a ten minute drive.
+      if (station.drive_minutes != null) {
+        const miles = station.drive_miles != null
+          ? `${station.drive_miles} mi by road`
+          : `${station.distance_miles} mi`;
+        return `${Math.round(station.drive_minutes)} min drive &middot; ${miles}`;
+      }
+      return `${station.distance_miles} miles away`;
+    }
+
     function directionsUrl(station) {
       // Hand off to a maps app rather than routing ourselves.
       return `https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lng}`;
     }
 
-    function renderStations(stations) {
+    function renderStations(stations, driveTimesAvailable) {
       stationLayer.clearLayers();
       resultsEl.innerHTML = "";
 
@@ -194,7 +206,8 @@
           .addTo(stationLayer)
           .bindPopup(
             `<strong>${safeName}</strong><br>` +
-            `${station.price.toFixed(1)}p/litre &middot; ${station.distance_miles} mi<br>` +
+            `${station.price.toFixed(1)}p/litre<br>` +
+            `${describeDistance(station)}<br>` +
             `<span class="${stale ? "stale" : ""}">Updated ${age}</span><br>` +
             `<a href="${directionsUrl(station)}" target="_blank" rel="noopener">Directions</a>`
           );
@@ -206,7 +219,7 @@
           <div>
             <div class="station-name">${safeName}</div>
             <div class="station-meta">
-              ${station.distance_miles} miles &middot;
+              ${describeDistance(station)} &middot;
               <span class="${stale ? "stale" : ""}">updated ${age}${stale ? " (stale)" : ""}</span>
             </div>
             <a class="directions" href="${directionsUrl(station)}" target="_blank" rel="noopener">Directions</a>
@@ -234,13 +247,18 @@
         }
 
         const body = await response.json();
-        renderStations(body.stations);
+        renderStations(body.stations, body.drive_times_available);
 
         if (body.count === 0) {
           setStatus(`No ${fuel} stations within ${milesLabel}.`);
           map.setView([centre.lat, centre.lng], 13);
         } else {
-          setStatus(`${body.count} station${body.count === 1 ? "" : "s"} within ${milesLabel}, cheapest first.`);
+          const driveNote = body.drive_times_available
+            ? ""
+            : " Drive times unavailable, showing straight-line distance.";
+          setStatus(
+            `${body.count} station${body.count === 1 ? "" : "s"} within ${milesLabel}, cheapest first.` + driveNote
+          );
           const points = body.stations.map((s) => [s.lat, s.lng]);
           points.push([centre.lat, centre.lng]);
           map.fitBounds(points, { padding: [40, 40], maxZoom: 15 });

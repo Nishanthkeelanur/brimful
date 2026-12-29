@@ -12,7 +12,9 @@ LEICESTER = {"lat": 52.6369, "lng": -1.1398}
 
 
 def get_stations(**params):
-    merged = {**LEICESTER, **params}
+    # drive=false by default: these tests are about filtering and sorting, and
+    # must not depend on OSRM being up. Drive times have their own tests.
+    merged = {"drive": "false", **LEICESTER, **params}
     response = client.get("/api/stations", params=merged)
     assert response.status_code == 200, response.text
     return response.json()
@@ -70,9 +72,47 @@ def test_tiny_radius_returns_nothing_but_still_succeeds():
 
 
 def test_defaults_to_e10_at_5_miles():
-    body = client.get("/api/stations", params=LEICESTER).json()
+    body = client.get("/api/stations", params={**LEICESTER, "drive": "false"}).json()
     assert body["fuel"] == "E10"
     assert body["radius_miles"] == 5
+
+
+def test_drive_times_are_added_when_osrm_answers(monkeypatch):
+    """Each station gains drive_minutes and drive_miles."""
+    from app import main
+
+    monkeypatch.setattr(
+        main, "drive_table",
+        lambda origin, dests: [{"minutes": 4.0 + i, "miles": 1.5 + i} for i in range(len(dests))],
+    )
+
+    body = get_stations(fuel="E10", radius=10, drive="true")
+    assert body["drive_times_available"] is True
+    for station in body["stations"]:
+        assert station["drive_minutes"] is not None
+        assert station["drive_miles"] is not None
+
+
+def test_osrm_being_down_does_not_break_the_search(monkeypatch):
+    """No drive times, but the stations still come back."""
+    from app import main
+
+    monkeypatch.setattr(main, "drive_table", lambda origin, dests: None)
+
+    body = get_stations(fuel="E10", radius=10, drive="true")
+    assert body["drive_times_available"] is False
+    assert body["count"] > 0
+    assert "drive_minutes" not in body["stations"][0]
+
+
+def test_drive_times_are_skipped_when_not_asked_for(monkeypatch):
+    from app import main
+
+    def _should_not_be_called(origin, dests):
+        raise AssertionError("OSRM must not be called when drive=false")
+
+    monkeypatch.setattr(main, "drive_table", _should_not_be_called)
+    assert get_stations(fuel="E10", radius=10)["drive_times_available"] is False
 
 
 @pytest.mark.parametrize(

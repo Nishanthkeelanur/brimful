@@ -14,6 +14,7 @@ from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse
 
 from app.geo import haversine_miles
+from app.routing import drive_table
 from app.stations import FUELS, STATIONS
 
 app = FastAPI(title="Brimful", version="0.1.0")
@@ -27,6 +28,7 @@ def get_stations(
     lng: float = Query(..., ge=-180, le=180, description="Longitude of the search centre"),
     fuel: Literal["E10", "E5", "B7"] = Query("E10", description="Fuel grade"),
     radius: float = Query(5, gt=0, le=50, description="Search radius in miles"),
+    drive: bool = Query(True, description="Look up driving times from OSRM"),
 ) -> dict:
     """Stations within `radius` miles that sell `fuel`, cheapest first.
 
@@ -57,6 +59,17 @@ def get_stations(
             }
         )
 
+    # Drive times, in one request for the whole set. If OSRM is slow or down
+    # the page still works, just without them.
+    drive_times_available = False
+    if drive and found:
+        table = drive_table((lat, lng), [(s["lat"], s["lng"]) for s in found])
+        if table is not None:
+            drive_times_available = True
+            for station, entry in zip(found, table):
+                station["drive_minutes"] = entry["minutes"] if entry else None
+                station["drive_miles"] = entry["miles"] if entry else None
+
     # Cheapest first. Ties broken by distance, so the nearer of two equally
     # priced stations wins - which is what a driver would pick.
     found.sort(key=lambda s: (s["price"], s["distance_miles"]))
@@ -66,6 +79,7 @@ def get_stations(
         "radius_miles": radius,
         "centre": {"lat": lat, "lng": lng},
         "count": len(found),
+        "drive_times_available": drive_times_available,
         "stations": found,
     }
 
