@@ -34,6 +34,12 @@ FUEL_LABELS = {
 # B10 and HVO exist but appear at only a handful of forecourts, so they are
 # not offered in version 1.
 
+# Fuel Finder's developer guidelines suggest caching station data for an
+# hour and prices for 15 minutes. Forecourt names and locations barely
+# change; prices do. Re-fetching both every 15 minutes would pull 8,000
+# station records four times an hour for nothing.
+STATION_TTL_SECONDS = 3600
+
 
 def _normalise(station: dict, prices_by_node: dict[str, list[dict]]) -> dict | None:
     """Turn one API station into our shape, or None if it is unusable.
@@ -89,6 +95,14 @@ class StationStore:
         self._loaded_at: float | None = None
         self._last_error: str | None = None
         self._lock = threading.Lock()
+        # Raw station records are kept so a price-only refresh can reuse them.
+        self._raw_stations: list[dict] = []
+        self._stations_fetched_at: float | None = None
+
+    def _stations_are_stale(self) -> bool:
+        if not self._raw_stations or self._stations_fetched_at is None:
+            return True
+        return (time.time() - self._stations_fetched_at) > STATION_TTL_SECONDS
 
     # -- state ----------------------------------------------------------
 
@@ -112,21 +126,31 @@ class StationStore:
             "loaded_at": loaded_at,
             "age_seconds": round(time.time() - self._loaded_at) if self._loaded_at else None,
             "last_error": self._last_error,
+            "station_details_age_seconds": (
+                round(time.time() - self._stations_fetched_at)
+                if self._stations_fetched_at else None
+            ),
         }
 
     # -- refreshing -----------------------------------------------------
 
-    def refresh(self) -> int:
-        """Fetch everything and replace the cache. Returns the station count.
+    def refresh(self, force_stations: bool = False) -> int:
+        """Refresh prices, and station details when they are an hour old.
 
-        The new list is built first and swapped in at the end, so a failed
-        refresh leaves the previous data serving rather than emptying the map.
+        Returns the station count. The new list is built first and swapped in
+        at the end, so a failed refresh leaves the previous data serving
+        rather than emptying the map.
         """
         client = self._client or FuelFinderClient()
 
         with self._lock:
             try:
-                raw_stations = fetch_stations(client)
+                if force_stations or self._stations_are_stale():
+                    self._raw_stations = fetch_stations(client)
+                    self._stations_fetched_at = time.time()
+                    log.info("Fetched %s station records", len(self._raw_stations))
+
+                raw_stations = self._raw_stations
                 raw_prices = fetch_prices(client)
 
                 prices_by_node: dict[str, list[dict]] = {}

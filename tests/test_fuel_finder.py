@@ -286,3 +286,41 @@ def test_unwrap_returns_the_data_member():
 
 def test_unwrap_passes_through_an_unwrapped_body():
     assert FuelFinderClient.unwrap({"a": 1}) == {"a": 1}
+
+
+def test_a_403_also_triggers_a_token_refresh(monkeypatch):
+    """Seen live: the data endpoints answer 403 after rapid fetches, and a
+    fresh token clears it. Treated like a 401."""
+    posts, gets = [], []
+
+    def _post(url, **kwargs):
+        posts.append(url)
+        return httpx.Response(
+            200,
+            json={"access_token": f"tok-{len(posts)}", "expires_in": 3600},
+            request=httpx.Request("POST", url),
+        )
+
+    def _get(url, **kwargs):
+        gets.append(kwargs["headers"]["Authorization"])
+        status = 403 if len(gets) == 1 else 200
+        return httpx.Response(status, json=[], request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "post", _post)
+    client = FuelFinderClient(SETTINGS)
+    client._session = FakeSession(_get)
+
+    assert client.get("/pfs") == []
+    assert gets == ["Bearer tok-1", "Bearer tok-2"]
+
+
+def test_a_persistent_403_gives_up_with_a_status(monkeypatch):
+    monkeypatch.setattr(httpx, "post", token_response(OK_TOKEN))
+    client = FuelFinderClient(SETTINGS)
+    client._session = FakeSession(
+        lambda url, **kw: httpx.Response(403, json={}, request=httpx.Request("GET", url))
+    )
+
+    with pytest.raises(FuelFinderError) as exc:
+        client.get("/pfs")
+    assert exc.value.status == 403

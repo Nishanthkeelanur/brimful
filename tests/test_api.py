@@ -148,4 +148,7 @@ def test_falls_back_to_sample_data_when_nothing_is_loaded():
 
 def test_status_endpoint_reports_the_cache():
     body = client.get("/api/status").json()
-    assert set(body) == {"loaded", "count", "loaded_at", "age_seconds", "last_error"}
+    assert set(body) == {
+        "loaded", "count", "loaded_at", "age_seconds", "last_error",
+        "station_details_age_seconds",
+    }

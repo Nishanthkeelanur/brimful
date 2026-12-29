@@ -20,15 +20,25 @@ token endpoint, and never logged - see `_redact`.
 
 from __future__ import annotations
 
+import logging
 import time
 
 import httpx
 
 from app.config import FuelFinderSettings, load_settings
 
+log = logging.getLogger(__name__)
+
 TIMEOUT_SECONDS = 15.0
 # Refresh slightly early, so a token can't expire mid-flight.
 EXPIRY_MARGIN_SECONDS = 60
+
+# Fuel Finder allows 100 requests a minute and one concurrent request per
+# client, and answers 429 when you exceed that. A full fetch is ~34 requests
+# in a burst, so we are inside the limit, but a retry costs nothing to add
+# and a 429 should never take the whole refresh down.
+RATE_LIMIT_RETRIES = 3
+RATE_LIMIT_BACKOFF_SECONDS = 5
 
 
 class FuelFinderError(RuntimeError):
@@ -186,8 +196,28 @@ class FuelFinderClient:
                 headers={"Authorization": f"Bearer {token}"},
             )
 
-            if response.status_code == 401 and attempt == 1:
-                continue  # token died early; refresh and try once more
+            # Back off and retry on 429 rather than losing the refresh.
+            for retry in range(RATE_LIMIT_RETRIES):
+                if response.status_code != 429:
+                    break
+                wait = int(response.headers.get("Retry-After") or
+                           RATE_LIMIT_BACKOFF_SECONDS * (retry + 1))
+                log.warning("Rate limited on %s, waiting %ss", path, wait)
+                time.sleep(wait)
+                response = self.session.get(
+                    url,
+                    params=params,
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+
+            # 401 is the documented "bad token". A 403 has also been seen
+            # from the data endpoints after several fetches in quick
+            # succession, and a fresh token cleared it, so treat both the
+            # same: one forced refresh, then one retry.
+            if response.status_code in (401, 403) and attempt == 1:
+                log.info("Got %s on %s, refreshing the token and retrying",
+                         response.status_code, path)
+                continue
             if response.status_code >= 400:
                 raise FuelFinderError(
                     f"Fuel Finder returned {response.status_code} for {path}.",
@@ -195,4 +225,4 @@ class FuelFinderClient:
                 )
             return response.json()
 
-        raise FuelFinderError(f"Still unauthorised for {path} after refreshing.")
+        raise FuelFinderError(f"Still unauthorised for {path} after refreshing.", status=403)

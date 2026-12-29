@@ -151,6 +151,54 @@ instead, so every request pays for its own TLS handshake, took 21 seconds
 standalone and over a minute under the server - a 6x to 18x difference for
 one pooled client.
 
+## Licence, attribution and limits (checked 2026-12-29)
+
+Read from the GOV.UK guidance page and the developer portal's public pages.
+
+**Licence.** The GOV.UK page footer says "All content is available under the
+Open Government Licence v3.0, except where otherwise stated", with Crown
+copyright. No page states a licence specifically for the price data, and
+nothing says "otherwise stated" for it.
+
+**Attribution.** No required wording anywhere. The developer guidelines say
+only "Attribute data sources appropriately". Brimful uses the standard OGL
+statement in the page footer.
+
+**Rate limits** (developer guidelines):
+
+- 100 requests per minute per client
+- **1 concurrent request** per client
+- Exceeding them returns HTTP 429
+
+A full fetch is ~34 requests, well inside 100/minute, and the fetcher is
+sequential so concurrency is 1. In practice a **403** has also been seen from
+`/pfs` after several full fetches in quick succession; a fresh token cleared
+it immediately, so the client retries once with a new token on 401 and 403.
+
+**Suggested cache TTLs**: station data 1 hour, prices 15 minutes. Brimful
+follows this - station details are reused for an hour while prices refresh
+every 15 minutes, halving each cycle from ~34 requests to ~17.
+
+**Test credentials** "must not be used for performance testing or
+high-volume traffic". Switch to production credentials before deploying.
+
+### Unresolved: "Don't redistribute raw API data"
+
+The developer guidelines say this plainly, and it is not reconciled anywhere
+with the OGL v3.0 footer, which would normally permit redistribution.
+
+Brimful serves derived data - filtered by location and fuel, sorted by
+price, joined to drive times - not the raw feed. That is probably outside
+"raw", but it is a judgement call, not something the documentation settles.
+
+**Ask the Fuel Finder team before making the site public.** No terms-of-use
+document is linked from any page, so there is nothing else to read.
+
+### Not stated anywhere
+
+Commercial use, advertising, how long data may be stored, whether a
+staleness warning is required, and whether derived data counts as "raw".
+
 ## Still to confirm
 
 - Exact token endpoint URL (the portal showed only `POST:` with no host).

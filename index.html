@@ -66,6 +66,8 @@
     .price-pin.cheapest { border-color: var(--good); background: var(--good); color: #fff; }
 
     footer { padding: 0 1rem 1.5rem; font-size: 0.78rem; color: var(--muted); }
+    footer p { margin: 0 0 0.4rem; }
+    footer a { color: inherit; }
   </style>
 </head>
 <body>
@@ -110,7 +112,18 @@
   </div>
 
   <footer>
-    Prices are shown as reported and may be out of date. Always check at the pump.
+    <p>
+      Prices are shown as reported and may be out of date. Always check at the pump.
+    </p>
+    <p>
+      Fuel price data from
+      <a href="https://www.gov.uk/guidance/access-the-latest-fuel-prices-and-forecourt-data-via-api-or-email">UK Government Fuel Finder</a>.
+      Contains public sector information licensed under the
+      <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">Open Government Licence v3.0</a>.
+      &copy; Crown copyright.
+      Maps &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.
+      Driving times from <a href="https://project-osrm.org/">OSRM</a>.
+    </p>
   </footer>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

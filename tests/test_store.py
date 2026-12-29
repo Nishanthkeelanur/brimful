@@ -108,10 +108,12 @@ def test_failed_refresh_keeps_the_previous_data(monkeypatch):
     )
     assert store.refresh() == 1
 
+    # Prices are fetched on every refresh, so break that: station details
+    # are cached for an hour and would be skipped.
     def _boom(client, since=None):
         raise RuntimeError("API down")
 
-    monkeypatch.setattr(store_module, "fetch_stations", _boom)
+    monkeypatch.setattr(store_module, "fetch_prices", _boom)
     with pytest.raises(RuntimeError):
         store.refresh()
 
@@ -134,3 +136,58 @@ def test_refresh_with_no_usable_stations_raises(monkeypatch):
 
 def test_fuel_codes_match_the_live_api():
     assert FUELS == ("E10", "E5", "B7_STANDARD", "B7_PREMIUM")
+
+
+# -- station details are cached for longer than prices ------------------
+
+def _fake_feeds(monkeypatch, station_calls, price_calls):
+    from app import store as store_module
+
+    def _stations(client, since=None):
+        station_calls.append(1)
+        return [OPEN_STATION]
+
+    def _prices(client, since=None):
+        price_calls.append(1)
+        return [{"node_id": "abc123", "fuel_prices": PRICES["abc123"]}]
+
+    monkeypatch.setattr(store_module, "fetch_stations", _stations)
+    monkeypatch.setattr(store_module, "fetch_prices", _prices)
+
+
+def test_prices_refresh_without_refetching_station_details(monkeypatch):
+    """Names and locations barely change; prices do. Don't pull 8,000
+    station records four times an hour for nothing."""
+    stations, prices = [], []
+    _fake_feeds(monkeypatch, stations, prices)
+
+    store = StationStore(client=object())
+    store.refresh()
+    store.refresh()
+    store.refresh()
+
+    assert len(stations) == 1, "station details should be fetched once"
+    assert len(prices) == 3, "prices should be fetched every time"
+
+
+def test_station_details_are_refetched_once_stale(monkeypatch):
+    stations, prices = [], []
+    _fake_feeds(monkeypatch, stations, prices)
+
+    store = StationStore(client=object())
+    store.refresh()
+    store._stations_fetched_at -= 3601   # an hour and a second ago
+    store.refresh()
+
+    assert len(stations) == 2
+
+
+def test_force_stations_refetches_immediately(monkeypatch):
+    stations, prices = [], []
+    _fake_feeds(monkeypatch, stations, prices)
+
+    store = StationStore(client=object())
+    store.refresh()
+    store.refresh(force_stations=True)
+
+    assert len(stations) == 2

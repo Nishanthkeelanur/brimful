@@ -57,7 +57,7 @@ from a `file://` page — by design, with a message explaining why.
 uv run pytest
 ```
 
-86 tests, and none of them touch the network: OSRM is faked, and the API tests
+91 tests, and none of them touch the network: OSRM is faked, and the API tests
 pass `drive=false`. A suite that needs the internet is a suite that fails on a
 train.
 
@@ -170,9 +170,27 @@ Notes on the free tier:
   copies of 8,000 stations in 512 MB.
 - Render serves over HTTPS, so **Locate me** works in production.
 
+## Licence and attribution
+
+GOV.UK publishes its content under the **Open Government Licence v3.0**, and
+the app footer carries the standard statement: *"Contains public sector
+information licensed under the Open Government Licence v3.0."* The Fuel
+Finder developer guidelines ask only that you "attribute data sources
+appropriately" — no specific wording is required.
+
+**One thing to settle before making this public:** those same guidelines say
+*"Don't redistribute raw API data"*, which is not reconciled anywhere with
+the OGL footer. Brimful serves derived data — filtered, sorted, joined to
+drive times — rather than the raw feed, which is probably outside that
+restriction, but the documentation does not settle it. Ask the Fuel Finder
+team. See [`docs/fuel-finder-notes.md`](docs/fuel-finder-notes.md).
+
+Rate limits are 100 requests a minute and one concurrent request. A full
+fetch is ~34 requests; a price-only refresh is ~17.
+
 ## Credits
 
-- Fuel price data: UK Government Fuel Finder
+- Fuel price data: UK Government Fuel Finder, © Crown copyright
 - Maps: [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
 - Routing: [OSRM](https://project-osrm.org/)
 - Postcodes: [postcodes.io](https://postcodes.io)
