@@ -207,3 +207,44 @@ def test_missing_api_base_is_reported():
     settings = FuelFinderSettings("id", "secret", "https://example.test/token", None, "s")
     with pytest.raises(NotConfigured, match="FUEL_FINDER_API_BASE"):
         FuelFinderClient(settings).get("/prices")
+
+
+# -- the response envelope ----------------------------------------------
+
+WRAPPED_TOKEN = {
+    "success": True,
+    "data": {"access_token": "tok-wrapped", "token_type": "Bearer", "expires_in": 3600},
+}
+
+
+def test_token_is_read_from_the_data_envelope(monkeypatch):
+    """The live API returns {"success": true, "data": {...}}."""
+    monkeypatch.setattr(httpx, "post", token_response(WRAPPED_TOKEN))
+    assert FuelFinderClient(SETTINGS).get_token() == "tok-wrapped"
+
+
+def test_expiry_is_read_from_the_envelope_too(monkeypatch):
+    monkeypatch.setattr(httpx, "post", token_response(WRAPPED_TOKEN))
+    client = FuelFinderClient(SETTINGS)
+    before = time.time()
+    client.get_token()
+    after = time.time()
+    # 3600 minus the 60s margin, not the 3600 default for a missing value.
+    # Bounded by both clock reads: the expiry is set from a time.time() call
+    # inside get_token, which is a shade later than `before`.
+    assert before + 3540 <= client._expires_at <= after + 3540
+
+
+def test_an_unwrapped_token_still_works(monkeypatch):
+    """The portal's documented example put it at the top level."""
+    monkeypatch.setattr(httpx, "post", token_response(OK_TOKEN))
+    assert FuelFinderClient(SETTINGS).get_token() == "tok-abc"
+
+
+def test_unwrap_returns_the_data_member():
+    assert FuelFinderClient.unwrap({"success": True, "data": {"a": 1}}) == {"a": 1}
+    assert FuelFinderClient.unwrap({"success": True, "data": [1, 2]}) == [1, 2]
+
+
+def test_unwrap_passes_through_an_unwrapped_body():
+    assert FuelFinderClient.unwrap({"a": 1}) == {"a": 1}

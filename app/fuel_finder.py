@@ -104,17 +104,31 @@ class FuelFinderClient:
             )
 
         body = response.json()
-        token = body.get("access_token")
+
+        # Fuel Finder wraps its payload: {"success": true, "data": {...}}.
+        # The portal's own example showed the token at the top level, so
+        # accept either shape rather than depending on which is current.
+        payload = body.get("data") if isinstance(body.get("data"), dict) else body
+        token = payload.get("access_token")
         if not token:
             raise FuelFinderError("Token response contained no access_token.")
 
         # Default to 3600s if the server doesn't say, as the portal example does.
-        expires_in = int(body.get("expires_in", 3600))
+        expires_in = int(payload.get("expires_in", 3600))
         self._token = token
         self._expires_at = time.time() + max(expires_in - EXPIRY_MARGIN_SECONDS, 0)
         return token
 
     # -- requests -------------------------------------------------------
+
+    @staticmethod
+    def unwrap(body: dict) -> dict:
+        """Return the payload from Fuel Finder's {"success", "data"} envelope.
+
+        Responses that are not wrapped come back untouched.
+        """
+        data = body.get("data")
+        return data if isinstance(data, (dict, list)) else body
 
     def get(self, path: str, params: dict | None = None) -> dict:
         """GET a path under the API base, retrying once on a 401.

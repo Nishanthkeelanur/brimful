@@ -49,6 +49,33 @@ Tokens last ~3600s, so cache and refresh rather than fetching one per request.
 - Environments are **test** and **production** with separate credentials.
   Build against test.
 
+## Confirmed by a live call, 2026-12-29
+
+Token endpoint (verified working):
+
+    POST https://www.fuel-finder.service.gov.uk/api/v1/oauth/generate_access_token
+
+API base:
+
+    https://www.fuel-finder.service.gov.uk/api/v1
+
+**Responses are wrapped in an envelope**, which the portal's documented
+example did not show:
+
+    {"success": true, "data": {"access_token": "...", "token_type": "Bearer",
+     "expires_in": 3600, "refresh_token": "..."}}
+
+The client reads `data` when present and falls back to the top level.
+
+Other observations from the live response:
+
+- The access token is a JWT. Its payload carries `client_id`,
+  `info_recipient_id` and `kind: public` - so a token is not opaque, and
+  must be treated as a credential, not logged or printed.
+- A `refresh_token` is issued as well. Not used: re-running the client
+  credentials grant is simpler, and the token lasts an hour.
+- `expires_in` is 3600, matching the documentation.
+
 ## Still to confirm
 
 - Exact token endpoint URL (the portal showed only `POST:` with no host).
