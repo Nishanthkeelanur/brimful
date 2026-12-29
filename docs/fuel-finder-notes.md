@@ -76,6 +76,62 @@ Other observations from the live response:
   credentials grant is simpler, and the token lasts an hour.
 - `expires_in` is 3600, matching the documentation.
 
+## The data endpoints, confirmed live 2026-12-29
+
+Both take `batch-number` (1-based) and `effective-start-timestamp`. Any other
+query parameter is a 400, and the error names the allowed ones - a useful way
+to discover the API.
+
+| Endpoint | What it holds |
+| --- | --- |
+| `GET /pfs?batch-number=N` | Station details: name, brand, location, amenities, opening times |
+| `GET /pfs/fuel-prices?batch-number=N` | Prices per station |
+
+- **500 records a batch**, as the brief guessed. Batch 17 was the last and
+  held 170 rows, so about **8,170 stations** with prices.
+- **There is no pagination metadata**: no total, no next link, no header.
+  Walk batches until a 404. The last batch is a short one.
+- Both responses are a **bare JSON list**, not the `{"success", "data"}`
+  envelope the token endpoint uses. Errors *are* enveloped, and nested three
+  deep. Handle both.
+- **Join key is `node_id`**, a 64-character hex string, present in both.
+- `effective-start-timestamp` is the incremental fetch: use the last run's
+  time to pull only what changed.
+
+### Fuel codes - the brief was right, the portal example was not
+
+Real values seen in one batch of 500 stations:
+
+| Code | Stations | Meaning |
+| --- | --- | --- |
+| `E10` | 499 | Unleaded |
+| `B7_STANDARD` | 496 | Diesel |
+| `E5` | 413 | Super unleaded |
+| `B7_PREMIUM` | 287 | Premium diesel |
+| `B10` | 5 | High-blend biodiesel |
+| `HVO` | 4 | Hydrotreated vegetable oil |
+
+So the brief's `E10`/`E5`/`B7` is nearly right. **`fuel_type=unleaded` from
+the portal's authentication example does not appear in the live data** - that
+example was misleading. The only mapping needed is `B7` -> `B7_STANDARD`,
+with `B7_PREMIUM` as a possible fourth option for the picker. `B10` and `HVO`
+are too rare to show in version 1.
+
+Prices are **pence per litre** as floats (`143.9`), confirming the brief.
+Each price carries `price_last_updated` and
+`price_change_effective_timestamp` as ISO 8601 with a `Z` suffix.
+
+### Station record shape
+
+`/pfs` gives `node_id`, `trading_name`, `brand_name`, `public_phone_number`,
+`temporary_closure`, `permanent_closure`, `is_motorway_service_station`,
+`is_supermarket_service_station`, `amenities`, `opening_times`, and a
+`location` object with `address_line_1`, `city`, `county`, `postcode`,
+`latitude` and `longitude`.
+
+Note `temporary_closure` and `permanent_closure`: a closed forecourt must not
+be offered as the cheapest option.
+
 ## Still to confirm
 
 - Exact token endpoint URL (the portal showed only `POST:` with no host).
