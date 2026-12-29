@@ -152,3 +152,17 @@ def test_status_endpoint_reports_the_cache():
         "loaded", "count", "loaded_at", "age_seconds", "last_error",
         "station_details_age_seconds",
     }
+
+
+def test_failed_refresh_retries_quickly_then_backs_off():
+    """A host that sleeps can time out its first fetch. Waiting the full
+    15 minutes to retry would strand visitors on sample data."""
+    from app.main import REFRESH_MINUTES, RETRY_SECONDS
+
+    assert RETRY_SECONDS[0] <= 60, "first retry must be soon"
+    assert all(
+        RETRY_SECONDS[i] < RETRY_SECONDS[i + 1] for i in range(len(RETRY_SECONDS) - 1)
+    ), "retries must back off"
+    assert RETRY_SECONDS[-1] < REFRESH_MINUTES * 60, (
+        "even the longest retry should beat the normal interval"
+    )

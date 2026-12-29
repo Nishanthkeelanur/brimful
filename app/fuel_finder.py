@@ -29,7 +29,10 @@ from app.config import FuelFinderSettings, load_settings
 
 log = logging.getLogger(__name__)
 
-TIMEOUT_SECONDS = 15.0
+# 15s was too tight on a free host waking from sleep, where the first
+# request after a cold start was timing out. 30s costs nothing when the
+# API is healthy.
+TIMEOUT_SECONDS = 30.0
 # Refresh slightly early, so a token can't expire mid-flight.
 EXPIRY_MARGIN_SECONDS = 60
 

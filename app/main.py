@@ -33,19 +33,40 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # serves every visitor - never fetch per request.
 REFRESH_MINUTES = int(os.getenv("BRIMFUL_REFRESH_MINUTES", "15"))
 
+# After a failed refresh, try again soon rather than waiting the full
+# interval. On a host that sleeps, the first fetch after waking can time out,
+# and waiting 15 minutes to retry would leave visitors on sample data for a
+# quarter of an hour. Backs off on repeated failures so a sustained outage
+# is not hammered.
+RETRY_SECONDS = (30, 60, 120, 300)
+
 _stop_refreshing = threading.Event()
 
 
 def _refresh_loop() -> None:
-    """Refresh now, then every REFRESH_MINUTES, until shutdown."""
+    """Refresh now, then every REFRESH_MINUTES, until shutdown.
+
+    A failure retries quickly and backs off, instead of waiting the whole
+    interval - otherwise one timed-out fetch strands visitors on sample data.
+    """
+    failures = 0
+
     while not _stop_refreshing.is_set():
         try:
             count = store.refresh()
             log.info("Station cache refreshed: %s stations", count)
+            failures = 0
+            wait = REFRESH_MINUTES * 60
         except Exception as exc:
-            # Keep serving whatever we already have, and try again later.
-            log.warning("Station refresh failed, keeping previous data: %s", exc)
-        _stop_refreshing.wait(REFRESH_MINUTES * 60)
+            # Keep serving whatever we already have, and try again soon.
+            wait = RETRY_SECONDS[min(failures, len(RETRY_SECONDS) - 1)]
+            failures += 1
+            log.warning(
+                "Station refresh failed (attempt %s), retrying in %ss: %s",
+                failures, wait, exc,
+            )
+
+        _stop_refreshing.wait(wait)
 
 
 @asynccontextmanager
