@@ -4,6 +4,8 @@
 .env
 .env.*
 *.env
+# ...but the template carries no values and should be shared.
+!.env.example
 
 # Python
 __pycache__/
