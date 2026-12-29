@@ -1,5 +1,9 @@
 # Secrets - the Fuel Finder client ID and secret live here. Never commit.
+# .env* also catches .env.txt, which is what Windows Notepad saves by
+# default when you think you are saving .env.
 .env
+.env.*
+*.env
 
 # Python
 __pycache__/
