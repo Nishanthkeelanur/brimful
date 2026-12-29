@@ -32,7 +32,16 @@ EXPIRY_MARGIN_SECONDS = 60
 
 
 class FuelFinderError(RuntimeError):
-    """Something went wrong talking to Fuel Finder."""
+    """Something went wrong talking to Fuel Finder.
+
+    `status` carries the HTTP status where there was one, so callers can
+    branch on it instead of matching on the message text. A 404 from a batch
+    endpoint means "no more batches", which is not really an error.
+    """
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 class NotConfigured(FuelFinderError):
@@ -96,11 +105,13 @@ class FuelFinderClient:
                 f"Fuel Finder rejected the credentials ({response.status_code}). "
                 "Check the client ID and secret, that the scope is "
                 f"'{settings.scope}', and that test keys are going to the test "
-                "environment."
+                "environment.",
+                status=response.status_code,
             )
         if response.status_code >= 400:
             raise FuelFinderError(
-                f"Fuel Finder token request failed ({response.status_code})."
+                f"Fuel Finder token request failed ({response.status_code}).",
+                status=response.status_code,
             )
 
         body = response.json()
@@ -130,8 +141,11 @@ class FuelFinderClient:
         data = body.get("data")
         return data if isinstance(data, (dict, list)) else body
 
-    def get(self, path: str, params: dict | None = None) -> dict:
+    def get(self, path: str, params: dict | None = None) -> dict | list:
         """GET a path under the API base, retrying once on a 401.
+
+        Returns whatever the endpoint gives: the data endpoints return a bare
+        list, while errors and the token endpoint use an envelope.
 
         A 401 usually means the token expired earlier than advertised, so one
         forced refresh and retry is worth it. A second 401 is a real problem.
@@ -156,7 +170,8 @@ class FuelFinderClient:
                 continue  # token died early; refresh and try once more
             if response.status_code >= 400:
                 raise FuelFinderError(
-                    f"Fuel Finder returned {response.status_code} for {path}."
+                    f"Fuel Finder returned {response.status_code} for {path}.",
+                    status=response.status_code,
                 )
             return response.json()
 

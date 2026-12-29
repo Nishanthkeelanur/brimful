@@ -75,7 +75,8 @@
     <select id="fuel" aria-label="Fuel type">
       <option value="E10">Unleaded (E10)</option>
       <option value="E5">Super unleaded (E5)</option>
-      <option value="B7">Diesel (B7)</option>
+      <option value="B7_STANDARD">Diesel (B7)</option>
+      <option value="B7_PREMIUM">Premium diesel</option>
     </select>
 
     <select id="radius" aria-label="Search distance">
@@ -101,9 +102,12 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const DEFAULT_CENTRE = { lat: 52.6369, lng: -1.1398 }; // Leicester
-    // A forecourt must report a change within 30 minutes, so anything older
-    // than two hours is worth flagging rather than quietly trusting.
-    const STALE_AFTER_MINUTES = 120;
+    // Forecourts must report a *change* within 30 minutes - not report
+    // continuously. A price untouched for a week usually means the price has
+    // not moved, not that the data is rotten. Real data shows most prices are
+    // days old, so a two-hour threshold would paint everything red and train
+    // people to ignore the warning. Two weeks marks the genuinely doubtful.
+    const STALE_AFTER_MINUTES = 14 * 24 * 60;
 
     const statusEl = document.getElementById("status");
     const resultsEl = document.getElementById("results");

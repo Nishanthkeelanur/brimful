@@ -132,6 +132,17 @@ Each price carries `price_last_updated` and
 Note `temporary_closure` and `permanent_closure`: a closed forecourt must not
 be offered as the cheapest option.
 
+## Price freshness in practice
+
+Live data shows most prices are **days old**, not minutes: around Leicester,
+timestamps ranged from 5 to 13 days. The 30-minute reporting rule covers
+reporting a *change*, so an untouched price means the price has not moved,
+not that the feed is broken.
+
+A short staleness threshold therefore paints every result red and teaches
+people to ignore the flag. Brimful marks a price doubtful only after
+**14 days**.
+
 ## Still to confirm
 
 - Exact token endpoint URL (the portal showed only `POST:` with no host).

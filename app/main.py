@@ -7,26 +7,79 @@ and secret. Those must never reach the browser, where anyone could read them
 with F12. The browser talks to us; only we talk to Fuel Finder.
 """
 
+import logging
+import os
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse
 
+from app.config import load_settings
+
 from app.geo import haversine_miles
 from app.routing import drive_table
-from app.stations import FUELS, STATIONS
+from app.stations import STATIONS as FALLBACK_STATIONS
+from app.store import FUEL_LABELS, FUELS, store
 
-app = FastAPI(title="Brimful", version="0.1.0")
+log = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# How often to re-fetch. Forecourts must report a change within 30 minutes,
+# so 15 keeps us comfortably fresh without hammering the API. One fetch
+# serves every visitor - never fetch per request.
+REFRESH_MINUTES = int(os.getenv("BRIMFUL_REFRESH_MINUTES", "15"))
+
+_stop_refreshing = threading.Event()
+
+
+def _refresh_loop() -> None:
+    """Refresh now, then every REFRESH_MINUTES, until shutdown."""
+    while not _stop_refreshing.is_set():
+        try:
+            count = store.refresh()
+            log.info("Station cache refreshed: %s stations", count)
+        except Exception as exc:
+            # Keep serving whatever we already have, and try again later.
+            log.warning("Station refresh failed, keeping previous data: %s", exc)
+        _stop_refreshing.wait(REFRESH_MINUTES * 60)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start background refreshing if Fuel Finder is configured.
+
+    Without credentials the app still runs, on the built-in sample data -
+    steps 1 to 4 must keep working for anyone who clones this repo.
+    """
+    thread = None
+    if load_settings().is_configured:
+        thread = threading.Thread(target=_refresh_loop, daemon=True, name="brimful-refresh")
+        thread.start()
+        log.info("Background refresh started, every %s minutes", REFRESH_MINUTES)
+    else:
+        log.info("Fuel Finder not configured: serving the built-in sample data")
+
+    yield
+
+    _stop_refreshing.set()
+    if thread:
+        thread.join(timeout=5)
+
+
+app = FastAPI(title="Brimful", version="0.1.0", lifespan=lifespan)
 
 
 @app.get("/api/stations")
 def get_stations(
     lat: float = Query(..., ge=-90, le=90, description="Latitude of the search centre"),
     lng: float = Query(..., ge=-180, le=180, description="Longitude of the search centre"),
-    fuel: Literal["E10", "E5", "B7"] = Query("E10", description="Fuel grade"),
+    fuel: Literal["E10", "E5", "B7_STANDARD", "B7_PREMIUM"] = Query(
+        "E10", description="Fuel grade, as the Fuel Finder API names them"
+    ),
     radius: float = Query(5, gt=0, le=50, description="Search radius in miles"),
     drive: bool = Query(True, description="Look up driving times from OSRM"),
 ) -> dict:
@@ -35,9 +88,12 @@ def get_stations(
     Stations that don't sell the chosen fuel are left out rather than shown
     with a blank price - a forecourt with no E5 is not an E5 option.
     """
+    # Live data when it has loaded, the built-in sample otherwise, so the
+    # map is never blank while the first fetch is running.
+    source = store.stations if store.is_loaded else FALLBACK_STATIONS
     found = []
 
-    for station in STATIONS:
+    for station in source:
         price = station["prices"].get(fuel)
         if price is None:
             continue
@@ -53,9 +109,12 @@ def get_stations(
                 "brand": station["brand"],
                 "lat": station["lat"],
                 "lng": station["lng"],
+                "postcode": station.get("postcode", ""),
                 "price": price,
                 "distance_miles": round(distance, 2),
-                "updated": station["updated"],
+                "updated": station.get("updated_by_fuel", {}).get(fuel),
+                "motorway": station.get("motorway", False),
+                "supermarket": station.get("supermarket", False),
             }
         )
 
@@ -80,6 +139,7 @@ def get_stations(
         "centre": {"lat": lat, "lng": lng},
         "count": len(found),
         "drive_times_available": drive_times_available,
+        "live_data": store.is_loaded,
         "stations": found,
     }
 
@@ -87,13 +147,13 @@ def get_stations(
 @app.get("/api/fuels")
 def get_fuels() -> dict:
     """The fuel grades the front end may ask for."""
-    return {
-        "fuels": [
-            {"code": "E10", "label": "Unleaded (E10)"},
-            {"code": "E5", "label": "Super unleaded (E5)"},
-            {"code": "B7", "label": "Diesel (B7)"},
-        ]
-    }
+    return {"fuels": [{"code": code, "label": FUEL_LABELS[code]} for code in FUELS]}
+
+
+@app.get("/api/status")
+def get_status() -> dict:
+    """Whether live data has loaded, and how old it is."""
+    return store.status()
 
 
 @app.get("/")

@@ -121,6 +121,7 @@ def test_drive_times_are_skipped_when_not_asked_for(monkeypatch):
         {"lat": 91, "lng": 0},            # latitude past the north pole
         {"lat": 0, "lng": 181},           # longitude off the map
         {"lat": 52.6, "lng": -1.1, "fuel": "LPG"},     # fuel we don't serve
+        {"lat": 52.6, "lng": -1.1, "fuel": "B7"},      # old code, now B7_STANDARD
         {"lat": 52.6, "lng": -1.1, "radius": 0},       # zero radius
         {"lat": 52.6, "lng": -1.1, "radius": -5},      # negative radius
         {"lat": 52.6, "lng": -1.1, "radius": 5000},    # absurd radius
@@ -131,6 +132,20 @@ def test_bad_input_is_rejected(params):
     assert client.get("/api/stations", params=params).status_code == 422
 
 
-def test_fuels_endpoint_lists_all_three():
-    codes = [f["code"] for f in client.get("/api/fuels").json()["fuels"]]
-    assert codes == ["E10", "E5", "B7"]
+def test_fuels_endpoint_lists_the_live_codes():
+    """The live API splits diesel into standard and premium."""
+    fuels = client.get("/api/fuels").json()["fuels"]
+    assert [f["code"] for f in fuels] == ["E10", "E5", "B7_STANDARD", "B7_PREMIUM"]
+    assert all(f["label"] for f in fuels)
+
+
+def test_falls_back_to_sample_data_when_nothing_is_loaded():
+    """No credentials, or first fetch still running: the map is never blank."""
+    body = get_stations(fuel="E10", radius=10)
+    assert body["live_data"] is False
+    assert body["count"] > 0
+
+
+def test_status_endpoint_reports_the_cache():
+    body = client.get("/api/status").json()
+    assert set(body) == {"loaded", "count", "loaded_at", "age_seconds", "last_error"}
