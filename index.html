@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brimful</title>
+
+  <!-- Leaflet's stylesheet. Must come before our own, so we can override it. -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; }
+    h1 { font-size: 1.25rem; padding: 0.75rem; margin: 0; }
+
+    /* Leaflet draws into this div. It MUST have a height or you get a blank page. */
+    #map { height: 70vh; width: 100%; }
+  </style>
+</head>
+<body>
+  <h1>Brimful</h1>
+  <div id="map"></div>
+
+  <!-- Leaflet itself. Gives us a global object called L. -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <script>
+    // Four made-up stations around Leicester. Real prices are pence per litre,
+    // so 139.9 means 139.9p - we store the same way the real API will give it.
+    const stations = [
+      { name: "Shell Narborough Road", lat: 52.6250, lng: -1.1570, e10: 139.9 },
+      { name: "Tesco Hamilton",        lat: 52.6560, lng: -1.0790, e10: 134.7 },
+      { name: "BP Welford Road",       lat: 52.6150, lng: -1.1340, e10: 142.9 },
+      { name: "Asda Abbey Lane",       lat: 52.6500, lng: -1.1290, e10: 135.9 },
+    ];
+
+    // Create the map and point it at Leicester. Note [lat, lng] order.
+    const map = L.map("map").setView([52.6369, -1.1398], 12);
+
+    // Tiles come from OpenStreetMap. The attribution is required by their
+    // tile usage policy, so it goes in from the start.
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    }).addTo(map);
+
+    // Cheapest station, so we can highlight it.
+    const cheapest = stations.reduce((a, b) => (b.e10 < a.e10 ? b : a));
+
+    for (const station of stations) {
+      const isCheapest = station === cheapest;
+      L.marker([station.lat, station.lng])
+        .addTo(map)
+        .bindPopup(
+          `<strong>${station.name}</strong><br>` +
+          `E10: ${station.e10.toFixed(1)}p/litre` +
+          (isCheapest ? "<br><em>Cheapest nearby</em>" : "")
+        );
+    }
+
+    // Zoom/pan so every station is in view, with a little breathing room.
+    map.fitBounds(stations.map((s) => [s.lat, s.lng]), { padding: [40, 40] });
+  </script>
+</body>
+</html>

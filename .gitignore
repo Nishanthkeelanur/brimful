@@ -1,0 +1,15 @@
+# Secrets - the Fuel Finder client ID and secret live here. Never commit.
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
