@@ -8,13 +8,14 @@ Built with FastAPI and Leaflet against the UK Government's
 [Fuel Finder](https://www.gov.uk/guidance/access-the-latest-fuel-prices-and-forecourt-data-via-api-or-email)
 open fuel price data.
 
-> **Status: in progress.** Steps 1–4 of 7 are complete and the site works end
-> to end on fake data. Live Fuel Finder data is next.
+> **Status: in progress.** Steps 1–6 of 7 are complete. The site runs on
+> **live Fuel Finder data — 8,141 UK forecourts**, refreshed every 15 minutes.
+> Only deployment is left.
 
 ## What it does
 
 - **Locate me** or a postcode, either one moves the map
-- Fuel picker: E10 unleaded, E5 super, B7 diesel
+- Fuel picker: E10 unleaded, E5 super, B7 diesel, premium diesel
 - Distance picker from 1 to 25 miles
 - Price-labelled pins on the map, cheapest in green
 - A ranked list with price, **drive time and road distance**, and how old each
@@ -56,7 +57,7 @@ from a `file://` page — by design, with a message explaining why.
 uv run pytest
 ```
 
-52 tests, and none of them touch the network: OSRM is faked, and the API tests
+84 tests, and none of them touch the network: OSRM is faked, and the API tests
 pass `drive=false`. A suite that needs the internet is a suite that fails on a
 train.
 
@@ -67,6 +68,7 @@ train.
 | `GET /` | The map page |
 | `GET /api/stations?lat=&lng=&fuel=E10&radius=5&drive=true` | Stations in range, cheapest first |
 | `GET /api/fuels` | Fuel grades the front end may request |
+| `GET /api/status` | Whether live data has loaded, and how old it is |
 
 ```bash
 curl "http://127.0.0.1:8000/api/stations?lat=52.6369&lng=-1.1398&fuel=E10&radius=5"
@@ -87,8 +89,18 @@ visitors cause one upstream fetch rather than a hundred.
 
 - **Prices are stored as pence per litre** (`139.9`), matching the shape of the
   real API, so swapping fake data for live data is a swap and not a rewrite.
-- **Fuel codes need mapping.** The brief uses `E10`/`E5`/`B7`; the Fuel Finder
-  portal's own examples use names like `unleaded`. See
+- **Fuel codes follow the live API**: `E10`, `E5`, `B7_STANDARD`,
+  `B7_PREMIUM`. The portal's `unleaded` example does not appear in real data.
+  `B10` and `HVO` exist but at a handful of forecourts, so v1 omits them.
+- **Closed forecourts are dropped**, not ranked. A station flagged
+  `temporary_closure` or `permanent_closure` must never be offered as the
+  cheapest.
+- **Prices are routinely days old, and that is normal.** The 30-minute rule
+  covers reporting a *change*. Brimful flags a price only after 14 days.
+- **Data is fetched once and cached**, refreshed every 15 minutes on a
+  background thread. A failed refresh keeps the previous data rather than
+  emptying the map. Without credentials the app serves built-in sample data,
+  so steps 1–4 work for anyone cloning this repo. See
   [`docs/fuel-finder-notes.md`](docs/fuel-finder-notes.md).
 - **Location is used and dropped.** Coordinates are used for the search only —
   never stored, never logged.
@@ -103,8 +115,8 @@ visitors cause one upstream fetch rather than a hundred.
 2. ✅ Locate me and postcode search, via [postcodes.io](https://postcodes.io)
 3. ✅ FastAPI back end, with tests for the distance maths
 4. ✅ Page wired to the back end — works end to end on fake data
-5. 🔄 Fuel Finder OAuth token flow (done; fetching stations and prices next)
-6. ⬜ Swap in real data, refreshed in the background
+5. ✅ Fuel Finder OAuth token flow
+6. ✅ Real data, refreshed in the background
 7. ⬜ Deploy
 
 ### Ideas beyond version 1
