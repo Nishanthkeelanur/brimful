@@ -3,125 +3,254 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Brimful</title>
+  <title>Brimful - cheapest fuel near you</title>
 
-  <!-- Leaflet's stylesheet. Must come before our own, so we can override it. -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 
   <style>
-    :root { --ink: #1a1a1a; --muted: #666; --line: #ddd; --bad: #b3261e; }
+    :root {
+      --ink: #1a1a1a; --muted: #666; --line: #ddd;
+      --bad: #b3261e; --good: #1d6f42; --accent: #1a73e8;
+    }
 
+    * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, sans-serif; color: var(--ink); }
-    h1 { font-size: 1.25rem; padding: 0.75rem 1rem 0; margin: 0; }
 
-    /* Controls wrap on a narrow phone rather than overflowing. */
-    .controls {
-      display: flex; flex-wrap: wrap; gap: 0.5rem;
-      align-items: center; padding: 0.75rem 1rem;
-    }
-    .controls input {
-      flex: 1 1 10rem; min-width: 0;
+    header { padding: 0.75rem 1rem 0; }
+    h1 { font-size: 1.25rem; margin: 0; }
+    .tagline { margin: 0.15rem 0 0; font-size: 0.85rem; color: var(--muted); }
+
+    .controls { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.75rem 1rem; }
+    .controls input, .controls select, .controls button {
       padding: 0.55rem 0.7rem; font-size: 1rem;
-      border: 1px solid var(--line); border-radius: 6px;
+      border: 1px solid var(--line); border-radius: 6px; background: #fff;
     }
-    .controls button {
-      padding: 0.55rem 0.9rem; font-size: 1rem;
-      border: 1px solid var(--line); border-radius: 6px;
-      background: #f4f4f4; cursor: pointer;
-    }
+    .controls input { flex: 1 1 9rem; min-width: 0; }
+    .controls button { background: #f4f4f4; cursor: pointer; }
     .controls button:hover:not(:disabled) { background: #e9e9e9; }
     .controls button:disabled { opacity: 0.6; cursor: default; }
 
     #status { padding: 0 1rem 0.5rem; font-size: 0.9rem; color: var(--muted); min-height: 1.3em; }
     #status.error { color: var(--bad); }
 
-    /* Leaflet draws into this div. It MUST have a height or you get a blank page. */
-    #map { height: 65vh; width: 100%; }
+    .layout { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0 1rem 1rem; }
+    #map { flex: 1 1 22rem; height: 60vh; min-height: 20rem; border-radius: 8px; }
+    #results { flex: 1 1 18rem; max-height: 60vh; overflow-y: auto; }
+
+    .station {
+      display: flex; justify-content: space-between; gap: 0.75rem;
+      padding: 0.7rem 0.2rem; border-bottom: 1px solid var(--line);
+    }
+    .station.cheapest { background: #f1f8f3; border-left: 4px solid var(--good); padding-left: 0.6rem; }
+    .station-name { font-weight: 600; }
+    .station-meta { font-size: 0.82rem; color: var(--muted); }
+    .station-price { font-size: 1.1rem; font-weight: 700; white-space: nowrap; text-align: right; }
+    .stale { color: var(--bad); }
+    .directions { font-size: 0.82rem; }
+
+    /* Price pins: a label on the map beats a plain teardrop. */
+    .price-pin {
+      background: #fff; border: 2px solid var(--accent); border-radius: 999px;
+      padding: 1px 7px; font-size: 0.78rem; font-weight: 700;
+      white-space: nowrap; text-align: center; color: var(--ink);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    }
+    .price-pin.cheapest { border-color: var(--good); background: var(--good); color: #fff; }
+
+    footer { padding: 0 1rem 1.5rem; font-size: 0.78rem; color: var(--muted); }
   </style>
 </head>
 <body>
-  <h1>Brimful</h1>
+  <header>
+    <h1>Brimful</h1>
+    <p class="tagline">The cheapest fuel near you.</p>
+  </header>
 
   <div class="controls">
     <button id="locate">Locate me</button>
-    <input id="postcode" type="text" placeholder="Or enter a postcode" autocomplete="postal-code"
-           inputmode="text" aria-label="Postcode">
+    <input id="postcode" type="text" placeholder="Or enter a postcode"
+           autocomplete="postal-code" aria-label="Postcode">
     <button id="search">Search</button>
+
+    <select id="fuel" aria-label="Fuel type">
+      <option value="E10">Unleaded (E10)</option>
+      <option value="E5">Super unleaded (E5)</option>
+      <option value="B7">Diesel (B7)</option>
+    </select>
+
+    <select id="radius" aria-label="Search distance">
+      <option value="1">Within 1 mile</option>
+      <option value="3">Within 3 miles</option>
+      <option value="5" selected>Within 5 miles</option>
+      <option value="10">Within 10 miles</option>
+      <option value="25">Within 25 miles</option>
+    </select>
   </div>
 
-  <!-- Messages land here. role=status so screen readers announce them. -->
   <p id="status" role="status"></p>
 
-  <div id="map"></div>
+  <div class="layout">
+    <div id="map"></div>
+    <div id="results"></div>
+  </div>
 
-  <!-- Leaflet itself. Gives us a global object called L. -->
+  <footer>
+    Prices are shown as reported and may be out of date. Always check at the pump.
+  </footer>
+
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-
   <script>
-    // Four made-up stations around Leicester. Real prices are pence per litre,
-    // so 139.9 means 139.9p - we store the same way the real API will give it.
-    const stations = [
-      { name: "Shell Narborough Road", lat: 52.6250, lng: -1.1570, e10: 139.9 },
-      { name: "Tesco Hamilton",        lat: 52.6560, lng: -1.0790, e10: 134.7 },
-      { name: "BP Welford Road",       lat: 52.6150, lng: -1.1340, e10: 142.9 },
-      { name: "Asda Abbey Lane",       lat: 52.6500, lng: -1.1290, e10: 135.9 },
-    ];
+    const DEFAULT_CENTRE = { lat: 52.6369, lng: -1.1398 }; // Leicester
+    // A forecourt must report a change within 30 minutes, so anything older
+    // than two hours is worth flagging rather than quietly trusting.
+    const STALE_AFTER_MINUTES = 120;
 
-    // Create the map and point it at Leicester. Note [lat, lng] order.
-    const map = L.map("map").setView([52.6369, -1.1398], 12);
+    const statusEl = document.getElementById("status");
+    const resultsEl = document.getElementById("results");
+    const postcodeEl = document.getElementById("postcode");
+    const searchBtn = document.getElementById("search");
+    const locateBtn = document.getElementById("locate");
+    const fuelEl = document.getElementById("fuel");
+    const radiusEl = document.getElementById("radius");
 
-    // Tiles come from OpenStreetMap. The attribution is required by their
-    // tile usage policy, so it goes in from the start.
+    let centre = { ...DEFAULT_CENTRE };
+
+    const map = L.map("map").setView([centre.lat, centre.lng], 12);
+
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(map);
 
-    // Cheapest station, so we can highlight it.
-    const cheapest = stations.reduce((a, b) => (b.e10 < a.e10 ? b : a));
-
-    for (const station of stations) {
-      const isCheapest = station === cheapest;
-      L.marker([station.lat, station.lng])
-        .addTo(map)
-        .bindPopup(
-          `<strong>${station.name}</strong><br>` +
-          `E10: ${station.e10.toFixed(1)}p/litre` +
-          (isCheapest ? "<br><em>Cheapest nearby</em>" : "")
-        );
-    }
-
-    map.fitBounds(stations.map((s) => [s.lat, s.lng]), { padding: [40, 40] });
-
-    // ---------------------------------------------------------------
-    // Step 2: moving the map, by postcode or by the device's location.
-    // ---------------------------------------------------------------
-
-    const statusEl = document.getElementById("status");
-    const postcodeEl = document.getElementById("postcode");
-    const searchBtn = document.getElementById("search");
-    const locateBtn = document.getElementById("locate");
+    // One layer for station pins, so a refresh clears the old set in one call
+    // instead of tracking every marker by hand.
+    const stationLayer = L.layerGroup().addTo(map);
+    let hereMarker = null;
 
     function setStatus(message, isError = false) {
       statusEl.textContent = message;
       statusEl.classList.toggle("error", isError);
     }
 
-    // One "you are here" marker, reused. Keeping a handle on it means we can
-    // move it instead of littering the map with every past search.
-    let hereMarker = null;
+    function escapeHtml(text) {
+      // Station names come from an external API, so never trust them as HTML.
+      return String(text).replace(/[&<>"']/g, (c) => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+      ));
+    }
+
+    function minutesSince(isoString) {
+      return (Date.now() - new Date(isoString).getTime()) / 60000;
+    }
+
+    function describeAge(isoString) {
+      const minutes = Math.round(minutesSince(isoString));
+      if (minutes < 1) return "just now";
+      if (minutes < 60) return `${minutes} min ago`;
+      const hours = Math.round(minutes / 60);
+      if (hours < 24) return `${hours} hr ago`;
+      return `${Math.round(hours / 24)} days ago`;
+    }
 
     function showHere(lat, lng, label) {
       if (hereMarker) map.removeLayer(hereMarker);
       hereMarker = L.circleMarker([lat, lng], {
         radius: 9, color: "#1a73e8", weight: 3, fillColor: "#1a73e8", fillOpacity: 0.35,
       }).addTo(map).bindPopup(label);
-      map.setView([lat, lng], 14);
+    }
+
+    function directionsUrl(station) {
+      // Hand off to a maps app rather than routing ourselves.
+      return `https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lng}`;
+    }
+
+    function renderStations(stations) {
+      stationLayer.clearLayers();
+      resultsEl.innerHTML = "";
+
+      if (stations.length === 0) {
+        resultsEl.innerHTML =
+          '<p class="station-meta">No stations found. Try a wider distance.</p>';
+        return;
+      }
+
+      const cheapestPrice = stations[0].price; // already sorted by the API
+
+      for (const station of stations) {
+        const isCheapest = station.price === cheapestPrice;
+        const stale = minutesSince(station.updated) > STALE_AFTER_MINUTES;
+        const age = describeAge(station.updated);
+        const safeName = escapeHtml(station.name);
+
+        // --- map pin, labelled with the price ---
+        const icon = L.divIcon({
+          className: "",
+          html: `<div class="price-pin${isCheapest ? " cheapest" : ""}">${station.price.toFixed(1)}</div>`,
+          iconSize: [48, 22],
+          iconAnchor: [24, 11],
+        });
+
+        L.marker([station.lat, station.lng], { icon })
+          .addTo(stationLayer)
+          .bindPopup(
+            `<strong>${safeName}</strong><br>` +
+            `${station.price.toFixed(1)}p/litre &middot; ${station.distance_miles} mi<br>` +
+            `<span class="${stale ? "stale" : ""}">Updated ${age}</span><br>` +
+            `<a href="${directionsUrl(station)}" target="_blank" rel="noopener">Directions</a>`
+          );
+
+        // --- list row ---
+        const row = document.createElement("div");
+        row.className = `station${isCheapest ? " cheapest" : ""}`;
+        row.innerHTML = `
+          <div>
+            <div class="station-name">${safeName}</div>
+            <div class="station-meta">
+              ${station.distance_miles} miles &middot;
+              <span class="${stale ? "stale" : ""}">updated ${age}${stale ? " (stale)" : ""}</span>
+            </div>
+            <a class="directions" href="${directionsUrl(station)}" target="_blank" rel="noopener">Directions</a>
+          </div>
+          <div class="station-price">${station.price.toFixed(1)}p</div>
+        `;
+        resultsEl.appendChild(row);
+      }
+    }
+
+    async function loadStations() {
+      const fuel = fuelEl.value;
+      const radius = radiusEl.value;
+      const milesLabel = `${radius} ${radius === "1" ? "mile" : "miles"}`;
+      setStatus("Finding stations...");
+
+      try {
+        const url = `/api/stations?lat=${centre.lat}&lng=${centre.lng}` +
+                    `&fuel=${encodeURIComponent(fuel)}&radius=${encodeURIComponent(radius)}`;
+        const response = await fetch(url);
+
+        if (!response.ok) {
+          setStatus("Couldn't load prices just now. Try again in a moment.", true);
+          return;
+        }
+
+        const body = await response.json();
+        renderStations(body.stations);
+
+        if (body.count === 0) {
+          setStatus(`No ${fuel} stations within ${milesLabel}.`);
+          map.setView([centre.lat, centre.lng], 13);
+        } else {
+          setStatus(`${body.count} station${body.count === 1 ? "" : "s"} within ${milesLabel}, cheapest first.`);
+          const points = body.stations.map((s) => [s.lat, s.lng]);
+          points.push([centre.lat, centre.lng]);
+          map.fitBounds(points, { padding: [40, 40], maxZoom: 15 });
+        }
+      } catch (err) {
+        setStatus("Couldn't reach the server. Is the back end running?", true);
+      }
     }
 
     async function searchPostcode() {
-      // postcodes.io is tolerant about spaces and case, but trimming avoids
-      // a pointless request when the box is empty.
       const raw = postcodeEl.value.trim();
       if (!raw) {
         setStatus("Enter a postcode first.", true);
@@ -147,10 +276,10 @@
         }
 
         const { result } = await response.json();
-        showHere(result.latitude, result.longitude, `<strong>${result.postcode}</strong>`);
-        setStatus(`Showing ${result.postcode}, ${result.admin_district}.`);
+        centre = { lat: result.latitude, lng: result.longitude };
+        showHere(centre.lat, centre.lng, `<strong>${escapeHtml(result.postcode)}</strong>`);
+        await loadStations();
       } catch (err) {
-        // Thrown when the network is down or the request is blocked.
         setStatus("Couldn't reach the postcode service. Are you online?", true);
       } finally {
         searchBtn.disabled = false;
@@ -162,8 +291,6 @@
         setStatus("This browser can't share your location. Use the postcode box.", true);
         return;
       }
-      // Geolocation is refused outright on an insecure origin, so say why
-      // rather than letting it fail with a confusing permission error.
       if (!window.isSecureContext) {
         setStatus("Locating needs https or localhost. Use the postcode box here.", true);
         return;
@@ -173,13 +300,12 @@
       setStatus("Asking your browser for your location...");
 
       navigator.geolocation.getCurrentPosition(
-        (position) => {
-          // Used for this search only. Never stored, never logged, never sent
-          // anywhere but the map.
-          const { latitude, longitude } = position.coords;
-          showHere(latitude, longitude, "You are here");
-          setStatus("Showing your location.");
+        async (position) => {
+          // Used for this search only. Never stored, never logged.
+          centre = { lat: position.coords.latitude, lng: position.coords.longitude };
+          showHere(centre.lat, centre.lng, "You are here");
           locateBtn.disabled = false;
+          await loadStations();
         },
         (error) => {
           const messages = {
@@ -196,10 +322,14 @@
 
     searchBtn.addEventListener("click", searchPostcode);
     locateBtn.addEventListener("click", locateMe);
-    // Enter in the box should search, which is what everyone expects.
-    postcodeEl.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") searchPostcode();
-    });
+    postcodeEl.addEventListener("keydown", (e) => { if (e.key === "Enter") searchPostcode(); });
+    // Changing fuel or distance re-searches the same point, no button needed.
+    fuelEl.addEventListener("change", loadStations);
+    radiusEl.addEventListener("change", loadStations);
+
+    // Show something useful on first load rather than an empty map.
+    showHere(centre.lat, centre.lng, "Leicester");
+    loadStations();
   </script>
 </body>
 </html>
