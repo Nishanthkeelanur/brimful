@@ -56,7 +56,7 @@ from a `file://` page — by design, with a message explaining why.
 uv run pytest
 ```
 
-37 tests, and none of them touch the network: OSRM is faked, and the API tests
+52 tests, and none of them touch the network: OSRM is faked, and the API tests
 pass `drive=false`. A suite that needs the internet is a suite that fails on a
 train.
 
@@ -103,7 +103,7 @@ visitors cause one upstream fetch rather than a hundred.
 2. ✅ Locate me and postcode search, via [postcodes.io](https://postcodes.io)
 3. ✅ FastAPI back end, with tests for the distance maths
 4. ✅ Page wired to the back end — works end to end on fake data
-5. ⬜ Fuel Finder OAuth token flow, fetch stations and prices
+5. 🔄 Fuel Finder OAuth token flow (done; fetching stations and prices next)
 6. ⬜ Swap in real data, refreshed in the background
 7. ⬜ Deploy
 
@@ -117,12 +117,18 @@ visitors cause one upstream fetch rather than a hundred.
 
 ## Configuration
 
-Create a `.env` file in the project root:
+Copy `.env.example` to `.env` and fill it in:
 
 ```
 FUEL_FINDER_CLIENT_ID=your_client_id
 FUEL_FINDER_CLIENT_SECRET=your_client_secret
+FUEL_FINDER_TOKEN_URL=https://.../token
+FUEL_FINDER_API_BASE=https://.../v1
 ```
+
+Get these from the Fuel Finder developer portal via the **information
+recipients** journey — not the motor fuel trader one, which is for companies
+that sell fuel and submit prices. Start with test credentials.
 
 `.env`, `.env.*` and `*.env` are all gitignored. If you are on Windows, check
 the file is named exactly `.env` and not `.env.txt` — Notepad adds the

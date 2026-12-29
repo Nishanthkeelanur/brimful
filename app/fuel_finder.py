@@ -1,0 +1,149 @@
+"""Fuel Finder API client: OAuth 2.0 client credentials.
+
+The flow, from the developer portal:
+
+    POST <token_url>
+    Content-Type: application/x-www-form-urlencoded
+    grant_type=client_credentials&client_id=...&client_secret=...&scope=fuelfinder.read
+
+    -> { "access_token": "...", "token_type": "Bearer", "expires_in": 3600 }
+
+Then `Authorization: Bearer <token>` on each request. A missing, expired or
+invalid token gives 401.
+
+Tokens last about an hour, so they are cached and reused. Fetching a token
+per request would be slow and would burn rate limit for nothing.
+
+The secret never leaves this process. It is read from .env, sent only to the
+token endpoint, and never logged - see `_redact`.
+"""
+
+from __future__ import annotations
+
+import time
+
+import httpx
+
+from app.config import FuelFinderSettings, load_settings
+
+TIMEOUT_SECONDS = 15.0
+# Refresh slightly early, so a token can't expire mid-flight.
+EXPIRY_MARGIN_SECONDS = 60
+
+
+class FuelFinderError(RuntimeError):
+    """Something went wrong talking to Fuel Finder."""
+
+
+class NotConfigured(FuelFinderError):
+    """Credentials or the token URL are missing from .env."""
+
+
+def _redact(text: str, settings: FuelFinderSettings) -> str:
+    """Strip credentials out of anything headed for a log or an error."""
+    for secret in (settings.client_secret, settings.client_id):
+        if secret:
+            text = text.replace(secret, "***")
+    return text
+
+
+class FuelFinderClient:
+    """Holds a cached access token and uses it to call the API."""
+
+    def __init__(self, settings: FuelFinderSettings | None = None):
+        self.settings = settings or load_settings()
+        self._token: str | None = None
+        self._expires_at: float = 0.0
+
+    # -- tokens ---------------------------------------------------------
+
+    def _token_is_fresh(self) -> bool:
+        return bool(self._token) and time.time() < self._expires_at
+
+    def get_token(self, force_refresh: bool = False) -> str:
+        """A valid access token, from cache when possible."""
+        if not force_refresh and self._token_is_fresh():
+            return self._token
+
+        settings = self.settings
+        if not settings.is_configured:
+            raise NotConfigured(
+                "Fuel Finder is not configured. Missing: "
+                + ", ".join(settings.missing())
+                + ". Add them to .env - see the README."
+            )
+
+        try:
+            response = httpx.post(
+                settings.token_url,
+                data={
+                    "grant_type": "client_credentials",
+                    "client_id": settings.client_id,
+                    "client_secret": settings.client_secret,
+                    "scope": settings.scope,
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=TIMEOUT_SECONDS,
+            )
+        except httpx.HTTPError as exc:
+            raise FuelFinderError(
+                f"Couldn't reach the Fuel Finder token endpoint: {_redact(str(exc), settings)}"
+            ) from None  # from None: the original may carry the request body.
+
+        if response.status_code in (400, 401, 403):
+            # Wrong credentials, wrong scope, or test keys against production.
+            raise FuelFinderError(
+                f"Fuel Finder rejected the credentials ({response.status_code}). "
+                "Check the client ID and secret, that the scope is "
+                f"'{settings.scope}', and that test keys are going to the test "
+                "environment."
+            )
+        if response.status_code >= 400:
+            raise FuelFinderError(
+                f"Fuel Finder token request failed ({response.status_code})."
+            )
+
+        body = response.json()
+        token = body.get("access_token")
+        if not token:
+            raise FuelFinderError("Token response contained no access_token.")
+
+        # Default to 3600s if the server doesn't say, as the portal example does.
+        expires_in = int(body.get("expires_in", 3600))
+        self._token = token
+        self._expires_at = time.time() + max(expires_in - EXPIRY_MARGIN_SECONDS, 0)
+        return token
+
+    # -- requests -------------------------------------------------------
+
+    def get(self, path: str, params: dict | None = None) -> dict:
+        """GET a path under the API base, retrying once on a 401.
+
+        A 401 usually means the token expired earlier than advertised, so one
+        forced refresh and retry is worth it. A second 401 is a real problem.
+        """
+        if not self.settings.api_base:
+            raise NotConfigured(
+                "FUEL_FINDER_API_BASE is not set. Add it to .env - see the README."
+            )
+
+        url = f"{self.settings.api_base.rstrip('/')}/{path.lstrip('/')}"
+
+        for attempt in (1, 2):
+            token = self.get_token(force_refresh=(attempt == 2))
+            response = httpx.get(
+                url,
+                params=params,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=TIMEOUT_SECONDS,
+            )
+
+            if response.status_code == 401 and attempt == 1:
+                continue  # token died early; refresh and try once more
+            if response.status_code >= 400:
+                raise FuelFinderError(
+                    f"Fuel Finder returned {response.status_code} for {path}."
+                )
+            return response.json()
+
+        raise FuelFinderError(f"Still unauthorised for {path} after refreshing.")

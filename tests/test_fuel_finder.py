@@ -1,0 +1,209 @@
+"""The Fuel Finder OAuth flow, with the token endpoint faked.
+
+Real credentials are never needed to run these, and never used.
+"""
+
+import time
+
+import httpx
+import pytest
+
+from app.config import FuelFinderSettings
+from app.fuel_finder import FuelFinderClient, FuelFinderError, NotConfigured
+
+SETTINGS = FuelFinderSettings(
+    client_id="test-id",
+    client_secret="test-secret",
+    token_url="https://example.test/token",
+    api_base="https://example.test/v1",
+    scope="fuelfinder.read",
+)
+
+
+def token_response(payload, status=200):
+    def _post(url, **kwargs):
+        return httpx.Response(status, json=payload, request=httpx.Request("POST", url))
+    return _post
+
+
+OK_TOKEN = {"access_token": "tok-abc", "token_type": "Bearer", "expires_in": 3600}
+
+
+# -- configuration ------------------------------------------------------
+
+def test_missing_credentials_names_what_is_missing():
+    client = FuelFinderClient(FuelFinderSettings(None, None, None, None, "fuelfinder.read"))
+
+    with pytest.raises(NotConfigured) as exc:
+        client.get_token()
+
+    message = str(exc.value)
+    assert "FUEL_FINDER_CLIENT_ID" in message
+    assert "FUEL_FINDER_CLIENT_SECRET" in message
+    assert "FUEL_FINDER_TOKEN_URL" in message
+
+
+def test_partial_configuration_is_not_configured():
+    settings = FuelFinderSettings("id", "secret", None, None, "fuelfinder.read")
+    assert settings.is_configured is False
+    assert settings.missing() == ["FUEL_FINDER_TOKEN_URL"]
+
+
+# -- the token flow -----------------------------------------------------
+
+def test_fetches_a_token(monkeypatch):
+    monkeypatch.setattr(httpx, "post", token_response(OK_TOKEN))
+    assert FuelFinderClient(SETTINGS).get_token() == "tok-abc"
+
+
+def test_sends_client_credentials_grant(monkeypatch):
+    seen = {}
+
+    def _post(url, **kwargs):
+        seen["url"] = url
+        seen["data"] = kwargs.get("data")
+        return httpx.Response(200, json=OK_TOKEN, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", _post)
+    FuelFinderClient(SETTINGS).get_token()
+
+    assert seen["url"] == "https://example.test/token"
+    assert seen["data"]["grant_type"] == "client_credentials"
+    assert seen["data"]["scope"] == "fuelfinder.read"
+
+
+def test_token_is_cached(monkeypatch):
+    calls = []
+
+    def _post(url, **kwargs):
+        calls.append(url)
+        return httpx.Response(200, json=OK_TOKEN, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", _post)
+    client = FuelFinderClient(SETTINGS)
+    client.get_token()
+    client.get_token()
+
+    assert len(calls) == 1, "the second call should reuse the cached token"
+
+
+def test_expired_token_is_refetched(monkeypatch):
+    calls = []
+
+    def _post(url, **kwargs):
+        calls.append(url)
+        return httpx.Response(200, json=OK_TOKEN, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", _post)
+    client = FuelFinderClient(SETTINGS)
+    client.get_token()
+    client._expires_at = time.time() - 1   # pretend it aged out
+    client.get_token()
+
+    assert len(calls) == 2
+
+
+def test_token_expires_early_by_the_margin(monkeypatch):
+    """A token valid 3600s is treated as valid for 3540s, so it can't die mid-flight."""
+    monkeypatch.setattr(httpx, "post", token_response(OK_TOKEN))
+    client = FuelFinderClient(SETTINGS)
+    before = time.time()
+    client.get_token()
+    assert client._expires_at <= before + 3600 - 59
+
+
+def test_rejected_credentials_give_a_useful_message(monkeypatch):
+    monkeypatch.setattr(httpx, "post", token_response({"error": "invalid_client"}, status=401))
+
+    with pytest.raises(FuelFinderError) as exc:
+        FuelFinderClient(SETTINGS).get_token()
+
+    message = str(exc.value)
+    assert "401" in message
+    assert "fuelfinder.read" in message      # points at the likely cause
+    assert "test environment" in message
+
+
+def test_response_without_a_token_is_an_error(monkeypatch):
+    monkeypatch.setattr(httpx, "post", token_response({"token_type": "Bearer"}))
+    with pytest.raises(FuelFinderError, match="no access_token"):
+        FuelFinderClient(SETTINGS).get_token()
+
+
+def test_network_failure_is_wrapped(monkeypatch):
+    def _boom(url, **kwargs):
+        raise httpx.ConnectError("dns failure")
+
+    monkeypatch.setattr(httpx, "post", _boom)
+    with pytest.raises(FuelFinderError, match="Couldn't reach"):
+        FuelFinderClient(SETTINGS).get_token()
+
+
+def test_the_secret_never_appears_in_an_error(monkeypatch):
+    """A leaked secret in a stack trace is a leaked secret."""
+    def _boom(url, **kwargs):
+        raise httpx.ConnectError("failed sending test-secret to host")
+
+    monkeypatch.setattr(httpx, "post", _boom)
+    with pytest.raises(FuelFinderError) as exc:
+        FuelFinderClient(SETTINGS).get_token()
+
+    assert "test-secret" not in str(exc.value)
+    assert "***" in str(exc.value)
+
+
+# -- authorised requests ------------------------------------------------
+
+def test_get_sends_the_bearer_token(monkeypatch):
+    seen = {}
+
+    def _get(url, **kwargs):
+        seen["headers"] = kwargs.get("headers")
+        return httpx.Response(200, json={"ok": True}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "post", token_response(OK_TOKEN))
+    monkeypatch.setattr(httpx, "get", _get)
+
+    assert FuelFinderClient(SETTINGS).get("/prices") == {"ok": True}
+    assert seen["headers"]["Authorization"] == "Bearer tok-abc"
+
+
+def test_a_401_triggers_one_refresh_and_retry(monkeypatch):
+    tokens = ["tok-old", "tok-new"]
+    posts, gets = [], []
+
+    def _post(url, **kwargs):
+        posts.append(url)
+        return httpx.Response(
+            200,
+            json={"access_token": tokens[len(posts) - 1], "expires_in": 3600},
+            request=httpx.Request("POST", url),
+        )
+
+    def _get(url, **kwargs):
+        gets.append(kwargs["headers"]["Authorization"])
+        status = 401 if len(gets) == 1 else 200
+        return httpx.Response(status, json={"ok": True}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "post", _post)
+    monkeypatch.setattr(httpx, "get", _get)
+
+    assert FuelFinderClient(SETTINGS).get("/prices") == {"ok": True}
+    assert gets == ["Bearer tok-old", "Bearer tok-new"]
+
+
+def test_a_second_401_gives_up(monkeypatch):
+    monkeypatch.setattr(httpx, "post", token_response(OK_TOKEN))
+    monkeypatch.setattr(
+        httpx, "get",
+        lambda url, **kw: httpx.Response(401, json={}, request=httpx.Request("GET", url)),
+    )
+
+    with pytest.raises(FuelFinderError, match="401"):
+        FuelFinderClient(SETTINGS).get("/prices")
+
+
+def test_missing_api_base_is_reported():
+    settings = FuelFinderSettings("id", "secret", "https://example.test/token", None, "s")
+    with pytest.raises(NotConfigured, match="FUEL_FINDER_API_BASE"):
+        FuelFinderClient(settings).get("/prices")
