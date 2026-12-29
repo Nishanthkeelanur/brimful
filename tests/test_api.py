@@ -1,0 +1,96 @@
+"""The /api/stations endpoint."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+client = TestClient(app)
+
+# Leicester city centre, the centre of the fake data.
+LEICESTER = {"lat": 52.6369, "lng": -1.1398}
+
+
+def get_stations(**params):
+    merged = {**LEICESTER, **params}
+    response = client.get("/api/stations", params=merged)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_returns_stations_near_leicester():
+    body = get_stations(fuel="E10", radius=5)
+    assert body["count"] > 0
+    assert body["fuel"] == "E10"
+
+
+def test_sorted_cheapest_first():
+    prices = [s["price"] for s in get_stations(fuel="E10", radius=10)["stations"]]
+    assert prices == sorted(prices)
+
+
+def test_cheapest_nearby_is_tesco():
+    """Tesco Hamilton at 134.7p is the cheapest E10 within 10 miles."""
+    first = get_stations(fuel="E10", radius=10)["stations"][0]
+    assert first["name"] == "Tesco Hamilton"
+    assert first["price"] == 134.7
+
+
+def test_radius_excludes_coventry():
+    """Morrisons Coventry is cheapest overall but ~20 miles away."""
+    names_5 = [s["name"] for s in get_stations(fuel="E10", radius=5)["stations"]]
+    names_30 = [s["name"] for s in get_stations(fuel="E10", radius=30)["stations"]]
+
+    assert "Morrisons Coventry" not in names_5
+    assert "Morrisons Coventry" in names_30
+    # And once in range, it sorts to the top on price.
+    assert names_30[0] == "Morrisons Coventry"
+
+
+def test_station_without_that_fuel_is_omitted():
+    """BP Welford Road sells no E5, so it must not appear in an E5 search."""
+    e10 = [s["name"] for s in get_stations(fuel="E10", radius=10)["stations"]]
+    e5 = [s["name"] for s in get_stations(fuel="E5", radius=10)["stations"]]
+
+    assert "BP Welford Road" in e10
+    assert "BP Welford Road" not in e5
+
+
+def test_every_result_is_inside_the_radius():
+    radius = 4
+    for station in get_stations(fuel="E10", radius=radius)["stations"]:
+        assert station["distance_miles"] <= radius
+
+
+def test_tiny_radius_returns_nothing_but_still_succeeds():
+    """No stations in range is an empty list, not an error."""
+    body = get_stations(fuel="E10", radius=0.1)
+    assert body["count"] == 0
+    assert body["stations"] == []
+
+
+def test_defaults_to_e10_at_5_miles():
+    body = client.get("/api/stations", params=LEICESTER).json()
+    assert body["fuel"] == "E10"
+    assert body["radius_miles"] == 5
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"lat": 91, "lng": 0},            # latitude past the north pole
+        {"lat": 0, "lng": 181},           # longitude off the map
+        {"lat": 52.6, "lng": -1.1, "fuel": "LPG"},     # fuel we don't serve
+        {"lat": 52.6, "lng": -1.1, "radius": 0},       # zero radius
+        {"lat": 52.6, "lng": -1.1, "radius": -5},      # negative radius
+        {"lat": 52.6, "lng": -1.1, "radius": 5000},    # absurd radius
+        {"lng": -1.1},                                  # missing latitude
+    ],
+)
+def test_bad_input_is_rejected(params):
+    assert client.get("/api/stations", params=params).status_code == 422
+
+
+def test_fuels_endpoint_lists_all_three():
+    codes = [f["code"] for f in client.get("/api/fuels").json()["fuels"]]
+    assert codes == ["E10", "E5", "B7"]
