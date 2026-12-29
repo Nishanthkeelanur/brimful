@@ -29,10 +29,11 @@ from app.config import FuelFinderSettings, load_settings
 
 log = logging.getLogger(__name__)
 
-# 15s was too tight on a free host waking from sleep, where the first
-# request after a cold start was timing out. 30s costs nothing when the
-# API is healthy.
-TIMEOUT_SECONDS = 30.0
+# 15s was too tight on a free host waking from sleep, and 30s was still too
+# tight when the API itself slowed down: a full price fetch went from 3.5s
+# to 87s in a single morning. A generous timeout costs nothing when the API
+# is healthy, because a healthy response returns immediately.
+TIMEOUT_SECONDS = 60.0
 # Refresh slightly early, so a token can't expire mid-flight.
 EXPIRY_MARGIN_SECONDS = 60
 
@@ -42,6 +43,12 @@ EXPIRY_MARGIN_SECONDS = 60
 # and a 429 should never take the whole refresh down.
 RATE_LIMIT_RETRIES = 3
 RATE_LIMIT_BACKOFF_SECONDS = 5
+
+# A slow batch must not throw away a whole refresh. Fetching every station
+# takes dozens of requests, so one timeout out of 34 would otherwise lose
+# the other 33 and leave visitors on sample data.
+TIMEOUT_RETRIES = 2
+TIMEOUT_BACKOFF_SECONDS = 3
 
 
 class FuelFinderError(RuntimeError):
@@ -177,6 +184,33 @@ class FuelFinderClient:
         data = body.get("data")
         return data if isinstance(data, (dict, list)) else body
 
+    def _get_with_retry(self, url: str, params: dict | None, token: str):
+        """GET, retrying a timeout instead of losing the whole refresh.
+
+        Fetching every station takes dozens of requests. One slow batch out of
+        34 would otherwise throw away the other 33 and strand visitors on
+        sample data - which is exactly what happened in production when the
+        API slowed from a 3.5s full fetch to 87s in one morning.
+        """
+        headers = {"Authorization": f"Bearer {token}"}
+
+        for attempt in range(TIMEOUT_RETRIES + 1):
+            try:
+                return self.session.get(url, params=params, headers=headers)
+            except (httpx.ReadTimeout, httpx.ConnectTimeout, httpx.ReadError) as exc:
+                if attempt >= TIMEOUT_RETRIES:
+                    raise FuelFinderError(
+                        f"Fuel Finder timed out on {url} after "
+                        f"{attempt + 1} attempts: {exc}"
+                    ) from exc
+                log.warning(
+                    "Timeout on %s (attempt %s of %s), retrying in %ss",
+                    url, attempt + 1, TIMEOUT_RETRIES + 1, TIMEOUT_BACKOFF_SECONDS,
+                )
+                time.sleep(TIMEOUT_BACKOFF_SECONDS)
+
+        raise AssertionError("unreachable")  # pragma: no cover
+
     def get(self, path: str, params: dict | None = None) -> dict | list:
         """GET a path under the API base, retrying once on a 401.
 
@@ -195,11 +229,7 @@ class FuelFinderClient:
 
         for attempt in (1, 2):
             token = self.get_token(force_refresh=(attempt == 2))
-            response = self.session.get(
-                url,
-                params=params,
-                headers={"Authorization": f"Bearer {token}"},
-            )
+            response = self._get_with_retry(url, params, token)
 
             # Back off and retry on 429 rather than losing the refresh.
             for retry in range(RATE_LIMIT_RETRIES):
@@ -209,11 +239,7 @@ class FuelFinderClient:
                            RATE_LIMIT_BACKOFF_SECONDS * (retry + 1))
                 log.warning("Rate limited on %s, waiting %ss", path, wait)
                 time.sleep(wait)
-                response = self.session.get(
-                    url,
-                    params=params,
-                    headers={"Authorization": f"Bearer {token}"},
-                )
+                response = self._get_with_retry(url, params, token)
 
             # 401 is the documented "bad token". A 403 has also been seen
             # from the data endpoints after several fetches in quick

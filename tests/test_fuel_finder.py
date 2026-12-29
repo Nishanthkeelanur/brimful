@@ -364,3 +364,60 @@ def test_problems_lists_missing_and_malformed_together():
     problems = " ".join(settings.problems())
     assert "FUEL_FINDER_CLIENT_ID is not set" in problems
     assert "FUEL_FINDER_TOKEN_URL has no http" in problems
+
+
+# -- a slow batch must not lose the whole refresh -----------------------
+
+def test_a_timeout_is_retried_and_then_succeeds():
+    """Seen in production: the API slowed from a 3.5s full fetch to 87s, and
+    one timed-out batch out of 34 threw away the other 33."""
+    calls = {"n": 0}
+
+    class FlakySession:
+        def get(self, url, params=None, headers=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise httpx.ReadTimeout("too slow")
+            return httpx.Response(
+                200, json=[{"node-id": "1"}],
+                request=httpx.Request("GET", url),
+            )
+
+    client = FuelFinderClient(SETTINGS)
+    client._session = FlakySession()
+    client._token = "cached"
+    client._expires_at = time.time() + 3600
+
+    import app.fuel_finder as ff
+    original = ff.TIMEOUT_BACKOFF_SECONDS
+    ff.TIMEOUT_BACKOFF_SECONDS = 0
+    try:
+        body = client.get("/pfs", {"batch-number": 1})
+    finally:
+        ff.TIMEOUT_BACKOFF_SECONDS = original
+
+    assert body == [{"node-id": "1"}]
+    assert calls["n"] == 2, "should have retried once and then succeeded"
+
+
+def test_persistent_timeouts_eventually_give_up_with_a_clear_error():
+    class DeadSession:
+        def get(self, url, params=None, headers=None):
+            raise httpx.ReadTimeout("gone")
+
+    client = FuelFinderClient(SETTINGS)
+    client._session = DeadSession()
+    client._token = "cached"
+    client._expires_at = time.time() + 3600
+
+    import app.fuel_finder as ff
+    original = ff.TIMEOUT_BACKOFF_SECONDS
+    ff.TIMEOUT_BACKOFF_SECONDS = 0
+    try:
+        with pytest.raises(FuelFinderError) as exc:
+            client.get("/pfs", {"batch-number": 1})
+    finally:
+        ff.TIMEOUT_BACKOFF_SECONDS = original
+
+    assert "timed out" in str(exc.value)
+    assert "attempts" in str(exc.value)
