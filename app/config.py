@@ -43,6 +43,31 @@ class FuelFinderSettings:
         }
         return [name for name, value in names.items() if not value]
 
+    def malformed(self) -> list[str]:
+        """URL settings that are set but have no http:// or https:// scheme.
+
+        Pasting a URL out of a browser's address bar loses the scheme,
+        because browsers hide it. httpx then fails with a message that does
+        not say which setting is at fault, so name it here.
+        """
+        urls = {
+            "FUEL_FINDER_TOKEN_URL": self.token_url,
+            "FUEL_FINDER_API_BASE": self.api_base,
+        }
+        return [
+            name
+            for name, value in urls.items()
+            if value and not value.lower().startswith(("http://", "https://"))
+        ]
+
+    def problems(self) -> list[str]:
+        """Everything wrong with the configuration, in plain words."""
+        issues = [f"{name} is not set" for name in self.missing()]
+        issues += [
+            f"{name} has no http:// or https:// prefix" for name in self.malformed()
+        ]
+        return issues
+
 
 def load_settings() -> FuelFinderSettings:
     return FuelFinderSettings(

@@ -106,11 +106,13 @@ class FuelFinderClient:
             return self._token
 
         settings = self.settings
-        if not settings.is_configured:
+        problems = settings.problems()
+        if problems:
             raise NotConfigured(
-                "Fuel Finder is not configured. Missing: "
-                + ", ".join(settings.missing())
-                + ". Add them to .env - see the README."
+                "Fuel Finder is not configured properly: "
+                + "; ".join(problems)
+                + ". Check your .env file, or the environment variables on "
+                "your host - see the README."
             )
 
         try:

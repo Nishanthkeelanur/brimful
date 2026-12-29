@@ -324,3 +324,43 @@ def test_a_persistent_403_gives_up_with_a_status(monkeypatch):
     with pytest.raises(FuelFinderError) as exc:
         client.get("/pfs")
     assert exc.value.status == 403
+
+
+# -- misconfiguration is named, not guessed -----------------------------
+
+def test_a_url_without_a_scheme_is_caught_and_named(monkeypatch):
+    """Seen live on Render: a URL pasted from the address bar loses its
+    https://, and httpx's own error does not say which setting is at fault."""
+    settings = FuelFinderSettings(
+        client_id="id",
+        client_secret="secret",
+        token_url="www.fuel-finder.service.gov.uk/api/v1/oauth/generate_access_token",
+        api_base="https://example.test/v1",
+        scope="fuelfinder.read",
+    )
+    assert settings.malformed() == ["FUEL_FINDER_TOKEN_URL"]
+
+    with pytest.raises(NotConfigured) as exc:
+        FuelFinderClient(settings).get_token()
+    assert "FUEL_FINDER_TOKEN_URL" in str(exc.value)
+    assert "https://" in str(exc.value)
+
+
+def test_a_bad_api_base_is_caught_too():
+    settings = FuelFinderSettings(
+        "id", "secret", "https://example.test/token",
+        "www.fuel-finder.service.gov.uk/api/v1", "fuelfinder.read",
+    )
+    assert settings.malformed() == ["FUEL_FINDER_API_BASE"]
+
+
+def test_good_urls_are_not_flagged():
+    assert SETTINGS.malformed() == []
+    assert SETTINGS.problems() == []
+
+
+def test_problems_lists_missing_and_malformed_together():
+    settings = FuelFinderSettings(None, "secret", "example.test/token", None, "s")
+    problems = " ".join(settings.problems())
+    assert "FUEL_FINDER_CLIENT_ID is not set" in problems
+    assert "FUEL_FINDER_TOKEN_URL has no http" in problems
